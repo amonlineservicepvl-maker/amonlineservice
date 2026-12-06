@@ -7,15 +7,5 @@
     "api/**/*.ts": {
       "includeFiles": "firebase-applet-config.json"
     }
-  },
-  "rewrites": [
-    {
-      "source": "/api/(?!health$|admin/login$|index$)(.*)",
-      "destination": "/api/index?__api_path=$1"
-    },
-    {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
-    }
-  ]
+  }
 }
