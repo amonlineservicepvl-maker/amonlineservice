@@ -462,7 +462,7 @@ export function ServicesSection({
         className="pointer-events-none absolute bottom-16 -left-28 h-96 w-96 rounded-full bg-gradient-to-br from-blue-400/15 via-cyan-400/15 to-teal-300/10 blur-3xl"
       />
 
-      <div className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
         {/* Header + Search */}
         <motion.div
           initial={{ opacity: 0, y: 14 }}
@@ -571,7 +571,7 @@ export function ServicesSection({
             </button>
           </div>
         ) : (
-          <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {filteredCategories.map((category, idx) => {
               const accent = CATEGORY_ACCENTS[category.id];
               const showPhoto = Boolean(category.imageSrc) && !failedImages[category.id];

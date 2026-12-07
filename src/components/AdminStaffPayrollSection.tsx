@@ -1126,7 +1126,7 @@ export function AdminStaffPayrollSection() {
       />
 
       <div
-        className={`relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 ${
+        className={`relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16 ${
           previewPayslip ? 'print:hidden' : ''
         }`}
       >

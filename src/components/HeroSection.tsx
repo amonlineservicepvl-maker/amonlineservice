@@ -71,7 +71,7 @@ export function HeroSection() {
   return (
     <section
       id="home"
-      className="bg-mesh-aurora relative overflow-hidden border-b border-indigo-200/70 bg-[#F7F8FF] pt-7 pb-14 sm:pt-10 sm:pb-16 lg:pt-12 lg:pb-20 print:hidden"
+      className="bg-mesh-aurora relative overflow-hidden border-b border-indigo-200/70 bg-[#F7F8FF] pt-7 pb-14 sm:pt-10 sm:pb-16 lg:flex lg:min-h-[calc(100vh-4rem)] lg:flex-col lg:justify-center lg:py-12 print:hidden"
     >
       {/* Subtle GPU-accelerated ambient gradient orbs */}
       <div
@@ -97,8 +97,8 @@ export function HeroSection() {
         }}
       />
 
-      <div className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-10">
+      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-12 xl:gap-14">
           {/* Left Narrative + Real Punalvasal Studio Showcase */}
           <div className="flex flex-col lg:col-span-6">
             <motion.p
@@ -195,7 +195,7 @@ export function HeroSection() {
               sheenColor="rgba(165, 180, 252, 0.25)"
               className="glass-apple mt-7 overflow-hidden rounded-3xl border border-white/85 p-2 ring-1 ring-indigo-200/70"
             >
-              <div className="relative h-56 overflow-hidden rounded-2xl bg-slate-100 sm:h-64">
+              <div className="relative h-56 overflow-hidden rounded-2xl bg-slate-100 sm:h-64 lg:h-72 xl:h-80">
                 {!imgFailed ? (
                   <>
                     <img
@@ -293,7 +293,7 @@ export function HeroSection() {
                     {isAdmin
                       ? 'Full Admin control unlocked: manage Staff IDs, monthly salaries, attendance logs, customer bills, stocks, and Nalavariyam records below.'
                       : isStaff
-                        ? 'Counter Staff workspace unlocked: mark daily attendance, view or print your monthly salary slip, prepare customer bills, and update records.'
+                        ? 'Staff workspace unlocked: mark daily attendance, view or print your monthly salary slip, and access all shop online service counters.'
                         : 'Your customer portal is active. Browse all 17 service counters below and send service requests directly to our Punalvasal desk.'}
                   </p>
 
@@ -307,7 +307,7 @@ export function HeroSection() {
                       <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                     </a>
 
-                    {isAdmin || isStaff ? (
+                    {isAdmin ? (
                       <a
                         href="#billing"
                         onClick={() => dispatchWorkspaceFocus('#billing')}
