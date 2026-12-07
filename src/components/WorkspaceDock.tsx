@@ -1,7 +1,9 @@
 import {
   Boxes,
+  Briefcase,
   CalendarCheck2,
   ClipboardCheck,
+  FileSpreadsheet,
   LayoutGrid,
   ReceiptText,
   ShieldCheck,
@@ -14,6 +16,8 @@ import { useMemo } from 'react';
 export type WorkspaceTabId =
   | 'all'
   | 'staff-workspace'
+  | 'staff-payslips'
+  | 'services'
   | 'billing'
   | 'staff-payroll'
   | 'stocks'
@@ -54,49 +58,63 @@ export function WorkspaceDock({
     ];
 
     if (isStaff) {
-      list.push({
-        id: 'staff-workspace',
-        label: 'Attendance & Payslips',
-        shortLabel: 'Attendance',
-        icon: CalendarCheck2,
-        accentGradient: 'from-emerald-600 to-teal-500',
-      });
+      list.push(
+        {
+          id: 'staff-workspace',
+          label: 'Attendance',
+          shortLabel: 'Attendance',
+          icon: CalendarCheck2,
+          accentGradient: 'from-emerald-600 to-teal-500',
+        },
+        {
+          id: 'staff-payslips',
+          label: 'Pay Slips',
+          shortLabel: 'Pay Slips',
+          icon: FileSpreadsheet,
+          accentGradient: 'from-violet-600 via-indigo-600 to-blue-500',
+        },
+        {
+          id: 'services',
+          label: 'Shop Services',
+          shortLabel: 'Services',
+          icon: Briefcase,
+          accentGradient: 'from-pink-600 via-rose-500 to-orange-500',
+        }
+      );
     }
-
-    list.push({
-      id: 'billing',
-      label: 'Billing & POS',
-      shortLabel: 'Billing',
-      icon: ReceiptText,
-      accentGradient: 'from-violet-600 via-blue-600 to-cyan-500',
-    });
 
     if (isAdmin) {
-      list.push({
-        id: 'staff-payroll',
-        label: 'Staff & Payroll',
-        shortLabel: 'Payroll',
-        icon: Users,
-        accentGradient: 'from-purple-600 via-pink-500 to-orange-500',
-      });
+      list.push(
+        {
+          id: 'billing',
+          label: 'Billing & POS',
+          shortLabel: 'Billing',
+          icon: ReceiptText,
+          accentGradient: 'from-violet-600 via-blue-600 to-cyan-500',
+        },
+        {
+          id: 'staff-payroll',
+          label: 'Staff & Payroll',
+          shortLabel: 'Payroll',
+          icon: Users,
+          accentGradient: 'from-purple-600 via-pink-500 to-orange-500',
+        },
+        {
+          id: 'stocks',
+          label: 'Stocks & Assets',
+          shortLabel: 'Stocks',
+          icon: Boxes,
+          accentGradient: 'from-blue-600 to-cyan-500',
+        },
+        {
+          id: 'nalavariyam-register',
+          label: 'Nalavariyam Register',
+          shortLabel: 'Nalavariyam',
+          icon: ClipboardCheck,
+          accentGradient: 'from-cyan-600 to-blue-600',
+        }
+      );
     }
-
-    list.push(
-      {
-        id: 'stocks',
-        label: 'Stocks & Assets',
-        shortLabel: 'Stocks',
-        icon: Boxes,
-        accentGradient: 'from-blue-600 to-cyan-500',
-      },
-      {
-        id: 'nalavariyam-register',
-        label: 'Nalavariyam Register',
-        shortLabel: 'Nalavariyam',
-        icon: ClipboardCheck,
-        accentGradient: 'from-cyan-600 to-blue-600',
-      }
-    );
 
     return list;
   }, [isAdmin, isStaff]);

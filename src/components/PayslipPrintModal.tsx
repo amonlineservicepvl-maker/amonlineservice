@@ -1,6 +1,7 @@
 import { AlertCircle, Download, Printer, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { BUSINESS_INFO } from '../data/businessData';
+import { getAttendanceCycleRange } from '../utils/attendanceCycle';
 import {
   downloadPrintablePayslipHtml,
   formatInr,
@@ -72,6 +73,7 @@ export function PayslipPrintModal({ payslip, onClose }: PayslipPrintModalProps) 
   };
 
   const grossSalary = payslip.basicSalary + payslip.bonusAllowance;
+  const cycleRangeLabel = getAttendanceCycleRange(payslip.month).rangeLabel;
 
   return (
     <div
@@ -154,6 +156,9 @@ export function PayslipPrintModal({ payslip, onClose }: PayslipPrintModalProps) 
                 <p className="mt-1 font-mono text-xs tabular-nums text-slate-200">
                   {formatMonthLabel(payslip.month)} · #{payslip.payslipNo}
                 </p>
+                <p className="mt-0.5 text-[11px] font-medium text-slate-300">
+                  Cycle: {cycleRangeLabel}
+                </p>
               </div>
             </div>
 
@@ -180,7 +185,7 @@ export function PayslipPrintModal({ payslip, onClose }: PayslipPrintModalProps) 
                 </div>
                 <div>
                   <span className="block text-[11px] text-slate-500">
-                    Attendance Summary
+                    Attendance Cycle ({cycleRangeLabel})
                   </span>
                   <span className="font-semibold tabular-nums text-slate-900">
                     {payslip.workedDays} Present · {payslip.halfDays} Half ·{' '}

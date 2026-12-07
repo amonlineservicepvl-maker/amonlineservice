@@ -29,11 +29,9 @@ const ADMIN_NAV_LINKS = [
 ];
 
 const STAFF_NAV_LINKS = [
-  { label: 'Services', href: '#services' },
   { label: 'Attendance', href: '#staff-workspace' },
-  { label: 'Billing', href: '#billing' },
-  { label: 'Stocks', href: '#stocks' },
-  { label: 'Nalavariyam', href: '#nalavariyam-register' },
+  { label: 'Pay Slips', href: '#staff-payslips' },
+  { label: 'Services', href: '#services' },
 ];
 
 export function dispatchWorkspaceFocus(href: string) {

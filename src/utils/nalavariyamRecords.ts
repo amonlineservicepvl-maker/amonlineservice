@@ -11,6 +11,8 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 
 export type NalavariyamStatus =
+  | 'Pending'
+  | 'Success'
   | 'Applied'
   | 'Under Verification'
   | 'Approved / Active'
@@ -42,10 +44,12 @@ export const NALAVARIYAM_BOARDS: string[] = [
   'Auto & Drivers Welfare Board',
   'Tailoring & Artisan Board',
   'Street Vendors / Domestic',
+  'School Students Scholarship Welfare',
   'Other Welfare Board',
 ];
 
 export const NALAVARIYAM_SERVICES: string[] = [
+  'School Students Scholarship',
   'New Nalavariyam ID Card Registration',
   'Nalavariyam Card Renewal',
   'Marriage Assistance (Thirumana Uthavi)',
@@ -57,12 +61,21 @@ export const NALAVARIYAM_SERVICES: string[] = [
 ];
 
 export const NALAVARIYAM_STATUSES: NalavariyamStatus[] = [
+  'Pending',
+  'Success',
   'Applied',
   'Under Verification',
   'Approved / Active',
   'Renewal Due',
   'Rejected / Hold',
 ];
+
+export function isSchoolScholarshipRecord(
+  rec: Pick<NalavariyamRecord, 'serviceType' | 'boardType'>
+): boolean {
+  const s = `${rec.serviceType} ${rec.boardType}`.toLowerCase();
+  return s.includes('scholarship') || s.includes('school student');
+}
 
 export function sanitizeNalavariyamId(id: string): string {
   const cleaned = id.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);

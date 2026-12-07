@@ -592,7 +592,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         setProfileLoading(false);
         setAuthError(null);
       } else if (!nextUser.emailVerified && !nextUser.phoneNumber) {
-        setAuthError('Please sign in with a verified mobile OTP or Google account.');
+        setAuthError('Please sign in with your verified mobile OTP or registered account.');
       } else {
         setMobileCustomer(null);
         setOtpConfirmation(null);
@@ -922,7 +922,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         setShopServerAvailable(false);
         setShopServerOfflineReason('html_response');
         setAuthError(
-          'Account signup server is offline on this host. Please sign up with Google or Mobile SMS OTP below.'
+          'Account signup server is offline on this host. Please try again or use Mobile SMS OTP / Quick Mobile Access.'
         );
         return { ok: false };
       }
@@ -976,7 +976,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         setShopServerAvailable(false);
         setShopServerOfflineReason('html_response');
         setAuthError(
-          'Login server is offline on this host. Please sign in with Google or Mobile SMS OTP below.'
+          'Login server is offline on this host. Please use Mobile SMS OTP or Quick Mobile Access below.'
         );
         return false;
       }
@@ -1568,7 +1568,8 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       roleLabel: role === 'admin' ? 'Admin Portal' : 'Staff Counter Portal',
     });
     setTimeout(() => {
-      document.getElementById('billing')?.scrollIntoView({
+      const targetId = role === 'staff' ? 'staff-workspace' : 'billing';
+      document.getElementById(targetId)?.scrollIntoView({
         behavior: 'smooth',
         block: 'start',
       });
@@ -1594,7 +1595,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         setShopServerAvailable(false);
         setShopServerOfflineReason('html_response');
         setAuthError(
-          'Shop login API (/api/shop-auth/setup) did not return JSON on this host. Check your Vercel /api deployment, or use Google Owner Sign-In below.'
+          'Shop login API (/api/shop-auth/setup) did not return JSON on this host. Please check your Vercel /api deployment and retry.'
         );
         return false;
       }
@@ -1646,7 +1647,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         setShopServerAvailable(false);
         setShopServerOfflineReason('html_response');
         setAuthError(
-          'Admin login API (/api/admin/login) did not respond with JSON on this host. Check your Vercel /api deployment, or use Google Owner Sign-In below.'
+          'Admin login API (/api/admin/login) did not respond with JSON on this host. Please check your Vercel /api deployment and retry.'
         );
         return false;
       }

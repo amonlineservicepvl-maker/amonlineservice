@@ -1701,6 +1701,7 @@ export function createApiApp(): express.Express {
       const body = req.body as
         | {
             username?: unknown;
+            previousUsername?: unknown;
             fullName?: unknown;
             phone?: unknown;
             password?: unknown;
@@ -1709,6 +1710,8 @@ export function createApiApp(): express.Express {
           }
         | undefined;
       const username = typeof body?.username === 'string' ? body.username.trim() : '';
+      const previousUsername =
+        typeof body?.previousUsername === 'string' ? body.previousUsername.trim() : '';
       const fullName = typeof body?.fullName === 'string' ? body.fullName.trim() : '';
       const rawPhone = typeof body?.phone === 'string' ? normalizeServerIndianPhone(body.phone) : '';
       const password = typeof body?.password === 'string' ? body.password : '';
@@ -1730,8 +1733,21 @@ export function createApiApp(): express.Express {
       }
 
       const allExisting = readStaffAccounts();
+      const isRename =
+        previousUsername.length > 0 &&
+        previousUsername.toLowerCase() !== username.toLowerCase();
+      if (
+        isRename &&
+        allExisting.some((acc) => acc.username.toLowerCase() === username.toLowerCase())
+      ) {
+        res.status(409).json({
+          error: `Staff ID "${username}" already exists. Choose a different Staff ID.`,
+        });
+        return;
+      }
+      const lookupUsername = isRename ? previousUsername : username;
       const existingMatch = allExisting.find(
-        (acc) => acc.username.toLowerCase() === username.toLowerCase()
+        (acc) => acc.username.toLowerCase() === lookupUsername.toLowerCase()
       );
       const parsedBaseSalary =
         typeof body?.baseSalary === 'number'
@@ -1772,11 +1788,13 @@ export function createApiApp(): express.Express {
       }
 
       const remaining = allExisting.filter(
-        (acc) => acc.username.toLowerCase() !== username.toLowerCase()
+        (acc) =>
+          acc.username.toLowerCase() !== username.toLowerCase() &&
+          acc.username.toLowerCase() !== lookupUsername.toLowerCase()
       );
       const nextRecord: StaffAccountRecord = {
         ...existingMatch,
-        username: existingMatch?.username ?? username,
+        username: isRename ? username : (existingMatch?.username ?? username),
         fullName,
         phone: effectivePhone,
         designation,
@@ -1788,9 +1806,15 @@ export function createApiApp(): express.Express {
       writeStaffAccounts([nextRecord, ...remaining]);
 
       const store = readWorkspace();
-      const existingProfile = store.staffProfiles[nextRecord.username.toLowerCase()];
+      const oldProfileKey = lookupUsername.toLowerCase();
+      const newProfileKey = nextRecord.username.toLowerCase();
+      const existingProfile =
+        store.staffProfiles[oldProfileKey] ?? store.staffProfiles[newProfileKey];
       if (existingProfile) {
-        store.staffProfiles[nextRecord.username.toLowerCase()] = {
+        if (isRename && store.staffProfiles[oldProfileKey]) {
+          delete store.staffProfiles[oldProfileKey];
+        }
+        store.staffProfiles[newProfileKey] = {
           ...existingProfile,
           username: nextRecord.username,
           fullName,
@@ -1866,28 +1890,38 @@ export function createApiApp(): express.Express {
   // ---------------------------------------------------------------------------
   // Authenticated Shop Workspace Data Routes
   // ---------------------------------------------------------------------------
-  app.get('/api/shop-data/workspace', requireShopBearerAuth, (_req, res) => {
-    const store = readWorkspace();
-    res.json({
-      credits: store.credits,
-      bills: Object.values(store.bills),
-      inventory: Object.values(store.inventory),
-      nalavariyam: Object.values(store.nalavariyam),
-    });
-  });
-
-  app.put('/api/shop-data/credits/:phone', requireShopBearerAuth, (req, res) => {
-    const key = sanitizeDocKey(req.params.phone, 20);
-    const body = req.body as Record<string, unknown> | undefined;
-    if (!key || !body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Invalid credit record.' });
-      return;
+  app.get(
+    '/api/shop-data/workspace',
+    requireShopBearerAuth,
+    (req: AuthenticatedShopRequest, res) => {
+      const store = readWorkspace();
+      const isAdminSession = req.shopUser?.role === 'admin';
+      res.json({
+        credits: isAdminSession ? store.credits : {},
+        bills: isAdminSession ? Object.values(store.bills) : [],
+        inventory: isAdminSession ? Object.values(store.inventory) : [],
+        nalavariyam: isAdminSession ? Object.values(store.nalavariyam) : [],
+      });
     }
-    const store = readWorkspace();
-    store.credits[key] = { ...body, phone: key };
-    writeWorkspace(store);
-    res.json({ ok: true });
-  });
+  );
+
+  app.put(
+    '/api/shop-data/credits/:phone',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (req, res) => {
+      const key = sanitizeDocKey(req.params.phone, 20);
+      const body = req.body as Record<string, unknown> | undefined;
+      if (!key || !body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Invalid credit record.' });
+        return;
+      }
+      const store = readWorkspace();
+      store.credits[key] = { ...body, phone: key };
+      writeWorkspace(store);
+      res.json({ ok: true });
+    }
+  );
 
   app.delete(
     '/api/shop-data/credits/:phone',
@@ -1906,32 +1940,42 @@ export function createApiApp(): express.Express {
     }
   );
 
-  app.put('/api/shop-data/bills/:billNo', requireShopBearerAuth, (req, res) => {
-    const key = sanitizeDocKey(req.params.billNo, 64);
-    const body = req.body as Record<string, unknown> | undefined;
-    if (!key || !body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Invalid bill record.' });
-      return;
+  app.put(
+    '/api/shop-data/bills/:billNo',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (req, res) => {
+      const key = sanitizeDocKey(req.params.billNo, 64);
+      const body = req.body as Record<string, unknown> | undefined;
+      if (!key || !body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Invalid bill record.' });
+        return;
+      }
+      const store = readWorkspace();
+      store.bills[key] = {
+        ...body,
+        createdAtMillis:
+          typeof body.createdAtMillis === 'number' ? body.createdAtMillis : Date.now(),
+      };
+      writeWorkspace(store);
+      res.json({ ok: true });
     }
-    const store = readWorkspace();
-    store.bills[key] = {
-      ...body,
-      createdAtMillis:
-        typeof body.createdAtMillis === 'number' ? body.createdAtMillis : Date.now(),
-    };
-    writeWorkspace(store);
-    res.json({ ok: true });
-  });
+  );
 
   app.delete(
     '/api/shop-data/bills/:billNo',
     requireShopBearerAuth,
     requireAdminOnly,
-    (_req, res) => {
-      res.status(403).json({
-        error:
-          'Saved bills are permanent financial records and cannot be deleted. You can edit the bill status or notes instead.',
-      });
+    (req, res) => {
+      const key = sanitizeDocKey(req.params.billNo, 64);
+      if (!key) {
+        res.status(400).json({ error: 'Invalid bill number.' });
+        return;
+      }
+      const store = readWorkspace();
+      delete store.bills[key];
+      writeWorkspace(store);
+      res.json({ ok: true });
     }
   );
 
@@ -2185,65 +2229,85 @@ export function createApiApp(): express.Express {
     res.json({ ok: true, restoredCounts, totalRestored });
   });
 
-  app.put('/api/shop-data/inventory/:id', requireShopBearerAuth, (req, res) => {
-    const key = sanitizeDocKey(req.params.id, 128);
-    const body = req.body as Record<string, unknown> | undefined;
-    if (!key || !body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Invalid inventory item.' });
-      return;
+  app.put(
+    '/api/shop-data/inventory/:id',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (req, res) => {
+      const key = sanitizeDocKey(req.params.id, 128);
+      const body = req.body as Record<string, unknown> | undefined;
+      if (!key || !body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Invalid inventory item.' });
+        return;
+      }
+      const store = readWorkspace();
+      store.inventory[key] = {
+        ...body,
+        id: key,
+        createdAtMillis:
+          typeof body.createdAtMillis === 'number' ? body.createdAtMillis : Date.now(),
+      };
+      writeWorkspace(store);
+      res.json({ ok: true });
     }
-    const store = readWorkspace();
-    store.inventory[key] = {
-      ...body,
-      id: key,
-      createdAtMillis:
-        typeof body.createdAtMillis === 'number' ? body.createdAtMillis : Date.now(),
-    };
-    writeWorkspace(store);
-    res.json({ ok: true });
-  });
+  );
 
-  app.delete('/api/shop-data/inventory/:id', requireShopBearerAuth, (req, res) => {
-    const key = sanitizeDocKey(req.params.id, 128);
-    if (!key) {
-      res.status(400).json({ error: 'Invalid item id.' });
-      return;
+  app.delete(
+    '/api/shop-data/inventory/:id',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (req, res) => {
+      const key = sanitizeDocKey(req.params.id, 128);
+      if (!key) {
+        res.status(400).json({ error: 'Invalid item id.' });
+        return;
+      }
+      const store = readWorkspace();
+      delete store.inventory[key];
+      writeWorkspace(store);
+      res.json({ ok: true });
     }
-    const store = readWorkspace();
-    delete store.inventory[key];
-    writeWorkspace(store);
-    res.json({ ok: true });
-  });
+  );
 
-  app.put('/api/shop-data/nalavariyam/:id', requireShopBearerAuth, (req, res) => {
-    const key = sanitizeDocKey(req.params.id, 128);
-    const body = req.body as Record<string, unknown> | undefined;
-    if (!key || !body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Invalid Nalavariyam record.' });
-      return;
+  app.put(
+    '/api/shop-data/nalavariyam/:id',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (req, res) => {
+      const key = sanitizeDocKey(req.params.id, 128);
+      const body = req.body as Record<string, unknown> | undefined;
+      if (!key || !body || typeof body !== 'object') {
+        res.status(400).json({ error: 'Invalid Nalavariyam record.' });
+        return;
+      }
+      const store = readWorkspace();
+      store.nalavariyam[key] = {
+        ...body,
+        id: key,
+        createdAtMillis:
+          typeof body.createdAtMillis === 'number' ? body.createdAtMillis : Date.now(),
+      };
+      writeWorkspace(store);
+      res.json({ ok: true });
     }
-    const store = readWorkspace();
-    store.nalavariyam[key] = {
-      ...body,
-      id: key,
-      createdAtMillis:
-        typeof body.createdAtMillis === 'number' ? body.createdAtMillis : Date.now(),
-    };
-    writeWorkspace(store);
-    res.json({ ok: true });
-  });
+  );
 
-  app.delete('/api/shop-data/nalavariyam/:id', requireShopBearerAuth, (req, res) => {
-    const key = sanitizeDocKey(req.params.id, 128);
-    if (!key) {
-      res.status(400).json({ error: 'Invalid record id.' });
-      return;
+  app.delete(
+    '/api/shop-data/nalavariyam/:id',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (req, res) => {
+      const key = sanitizeDocKey(req.params.id, 128);
+      if (!key) {
+        res.status(400).json({ error: 'Invalid record id.' });
+        return;
+      }
+      const store = readWorkspace();
+      delete store.nalavariyam[key];
+      writeWorkspace(store);
+      res.json({ ok: true });
     }
-    const store = readWorkspace();
-    delete store.nalavariyam[key];
-    writeWorkspace(store);
-    res.json({ ok: true });
-  });
+  );
 
   // ---------------------------------------------------------------------------
   // Staff Self-Service Attendance & Payslip Portal Routes
@@ -3178,18 +3242,24 @@ export function dispatchToExpress(
 ): Promise<void> {
   return new Promise<void>((resolve) => {
     const parsedUrl = new URL(req.url || '/', 'https://vercel.local');
+    const extractPathParam = (val: string | string[] | undefined): string =>
+      typeof val === 'string' ? val : Array.isArray(val) ? val.join('/') : '';
+
     const queryApiPathRaw =
-      typeof req.query?.__api_path === 'string'
-        ? req.query.__api_path
-        : Array.isArray(req.query?.__api_path)
-          ? req.query.__api_path.join('/')
-          : parsedUrl.searchParams.get('__api_path') ?? '';
+      extractPathParam(req.query?.__api_path) ||
+      extractPathParam(req.query?.path) ||
+      parsedUrl.searchParams.get('__api_path') ||
+      parsedUrl.searchParams.get('path') ||
+      '';
 
     const cleanParams = new URLSearchParams(parsedUrl.searchParams);
     cleanParams.delete('__api_path');
+    cleanParams.delete('path');
     if (req.query) {
       for (const [key, value] of Object.entries(req.query)) {
-        if (key === '__api_path' || cleanParams.has(key) || value === undefined) continue;
+        if (key === '__api_path' || key === 'path' || cleanParams.has(key) || value === undefined) {
+          continue;
+        }
         if (Array.isArray(value)) {
           for (const item of value) {
             cleanParams.append(key, item);
@@ -3206,13 +3276,27 @@ export function dispatchToExpress(
     } else if (queryApiPathRaw) {
       const cleanSubpath = queryApiPathRaw.replace(/^\/+/, '');
       req.url = `/api/${cleanSubpath}${qs ? `?${qs}` : ''}`;
+    } else if (!parsedUrl.pathname.startsWith('/api/')) {
+      req.url = `/api${parsedUrl.pathname.startsWith('/') ? '' : '/'}${parsedUrl.pathname}${qs ? `?${qs}` : ''}`;
     }
 
-    res.once('finish', () => resolve());
+    const resolvedRoute = (req.url || '').split('?')[0];
+    res.once('finish', () => {
+      if (
+        res.statusCode >= 400 &&
+        (resolvedRoute.startsWith('/api/admin') || resolvedRoute.startsWith('/api/shop-auth'))
+      ) {
+        console.warn(
+          `[Shop API] ${req.method || 'GET'} ${resolvedRoute} -> HTTP ${res.statusCode}`
+        );
+      }
+      resolve();
+    });
     res.once('close', () => resolve());
 
     sharedApiApp(req as unknown as Request, res as unknown as Response, () => {
       if (!res.writableEnded) {
+        console.warn(`[Shop API] Unmatched route: ${req.method || 'GET'} ${resolvedRoute}`);
         res.statusCode = 404;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.end(JSON.stringify({ error: 'Shop API endpoint not found.' }));

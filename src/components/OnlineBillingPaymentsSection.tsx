@@ -9,7 +9,6 @@ import {
   Download,
   ExternalLink,
   FilePlus2,
-  Lock,
   MessageCircle,
   MessageSquare,
   Pencil,
@@ -61,6 +60,7 @@ import {
 import {
   clearLegacyLocalCreditsAndBills,
   deleteCustomerCreditInFirestore,
+  deleteSavedBillInFirestore,
   loadLegacyLocalCreditsAndBills,
   sanitizeBillDocId,
   subscribeToCustomerCredits,
@@ -80,6 +80,7 @@ import {
   saveVaultSectionPatch,
 } from '../utils/permanentVault';
 import {
+  deleteShopBillOnServer,
   deleteShopCreditOnServer,
   exportFullShopBackupFromServer,
   fetchShopWorkspace,
@@ -155,7 +156,6 @@ export function OnlineBillingPaymentsSection({
     isFirebaseShopOwner,
     shopBearerToken,
     shopAdminUsername,
-    connectCloudOwnerSync,
     openLoginModal,
   } = useShopAuth();
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
@@ -168,6 +168,12 @@ export function OnlineBillingPaymentsSection({
   const [serviceEnquiries, setServiceEnquiries] = useState<ServiceEnquiryRecord[]>([]);
   const [isSavingBill, setIsSavingBill] = useState(false);
   const [confirmDeleteCreditPhone, setConfirmDeleteCreditPhone] = useState<string | null>(null);
+  const [editingCreditPhone, setEditingCreditPhone] = useState<string | null>(null);
+  const [editCreditName, setEditCreditName] = useState('');
+  const [editCreditPoints, setEditCreditPoints] = useState('0');
+  const [confirmDeleteBillNo, setConfirmDeleteBillNo] = useState<string | null>(null);
+  const [editingEnquiryKey, setEditingEnquiryKey] = useState<string | null>(null);
+  const [editEnquiryNotes, setEditEnquiryNotes] = useState('');
   const [vaultNotice, setVaultNotice] = useState<string | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -786,11 +792,70 @@ export function OnlineBillingPaymentsSection({
       setCustomersMap(next);
       saveVaultSectionPatch({ credits: next });
       setConfirmDeleteCreditPhone(null);
+      if (editingCreditPhone === phoneToRemove) {
+        setEditingCreditPhone(null);
+      }
       if (normalizedCustomerPhone === phoneToRemove) {
         setRedeemCreditsInput('');
       }
     } catch {
       setBillError('Unable to delete customer credit record right now.');
+    }
+  };
+
+  const handleSaveCustomerCreditEdit = async (cust: CustomerCreditRecord) => {
+    if (!isAdmin) return;
+    const cleanName = editCreditName.trim() || cust.name;
+    const parsedPoints = Math.max(0, Math.trunc(Number.parseInt(editCreditPoints, 10) || 0));
+    const updated: CustomerCreditRecord = {
+      ...cust,
+      name: cleanName,
+      pointsBalance: parsedPoints,
+      lastUpdated: getFormattedNow(),
+    };
+    try {
+      const next = { ...customersMap, [cust.phone]: updated };
+      setCustomersMap(next);
+      saveVaultSectionPatch({ credits: next });
+      if (isFirebaseShopOwner) {
+        await upsertCustomerCreditInFirestore(updated, true);
+      }
+      if (shopBearerToken) {
+        await saveShopCreditOnServer(shopBearerToken, updated);
+      }
+      setEditingCreditPhone(null);
+      setVaultNotice(`Updated customer credit record for ${cleanName}.`);
+    } catch {
+      setBillError('Unable to update customer credit record right now.');
+    }
+  };
+
+  const handleDeleteSavedBill = async (billNoToDelete: string) => {
+    if (!isAdmin) {
+      setBillError('Only Admin can delete saved bills.');
+      return;
+    }
+    setBillError(null);
+    setVaultNotice(null);
+    try {
+      if (isFirebaseShopOwner) {
+        await deleteSavedBillInFirestore(billNoToDelete);
+      }
+      if (shopBearerToken) {
+        await deleteShopBillOnServer(shopBearerToken, billNoToDelete);
+      }
+      const nextBills = recentBills.filter((b) => b.billNo !== billNoToDelete);
+      setRecentBills(nextBills);
+      saveVaultSectionPatch({ bills: nextBills });
+      setConfirmDeleteBillNo(null);
+      if (editingBillNo === billNoToDelete) {
+        setEditingBillNo(null);
+      }
+      setVaultNotice(`Deleted Bill ${billNoToDelete}.`);
+    } catch (err) {
+      setBillError(
+        err instanceof Error ? err.message : 'Unable to delete saved bill right now.'
+      );
     }
   };
 
@@ -1126,7 +1191,7 @@ export function OnlineBillingPaymentsSection({
         e.loginType === 'mobile'
           ? 'Mobile Login'
           : e.loginType === 'google'
-            ? 'Google Account'
+            ? 'Registered Account'
             : 'Direct Visitor',
       status: e.status,
       createdAt: e.createdAt,
@@ -1143,8 +1208,8 @@ export function OnlineBillingPaymentsSection({
       serviceCategory: '',
       serviceName: r.serviceName,
       notes: r.notes,
-      sourceLabel: 'Google Customer Portal',
-      loginBadge: 'Google Account',
+      sourceLabel: 'Customer Portal',
+      loginBadge: 'Registered Account',
       status: r.status,
       createdAt: r.createdAt,
       createdAtMillis: r.createdAtMillis ?? 0,
@@ -1154,6 +1219,8 @@ export function OnlineBillingPaymentsSection({
       (a, b) => b.createdAtMillis - a.createdAtMillis
     );
   }, [serviceEnquiries, customerRequests]);
+
+  if (!isAdmin) return null;
 
   return (
     <section
@@ -1193,8 +1260,8 @@ export function OnlineBillingPaymentsSection({
             <div className="glass-apple mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200/90 px-4 py-3 text-xs text-emerald-950 shadow-2xs">
               <span>
                 Signed in via <strong>Staff Portal</strong> (
-                <strong>{shopAdminUsername ?? 'Staff'}</strong>). All saved bills are
-                permanently locked against deletion and backed up automatically.
+                <strong>{shopAdminUsername ?? 'Staff'}</strong>). Create bills, accept UPI
+                payments, and sync receipts automatically.
               </span>
               <button
                 type="button"
@@ -1210,36 +1277,21 @@ export function OnlineBillingPaymentsSection({
                 {isFirebaseShopOwner ? (
                   <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-100/90 px-2.5 py-1 font-bold text-emerald-900">
                     <Cloud className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                    Firestore Cloud Sync Active
+                    Cloud Sync Active
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100/90 px-2.5 py-1 font-bold text-amber-900">
-                    <Cloud className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
-                    Server + Browser Vault Active
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-100/90 px-2.5 py-1 font-bold text-emerald-900">
+                    <Cloud className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                    Admin Server + Vault Sync Active
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1 rounded-lg bg-white/90 border border-slate-200 px-2.5 py-1 font-semibold text-slate-800">
-                  <Lock className="h-3 w-3 text-emerald-700" aria-hidden="true" />
-                  Saved Bills Non-Deletable
+                  <ShieldCheck className="h-3 w-3 text-blue-700" aria-hidden="true" />
+                  Admin Full Edit &amp; Delete Enabled
                 </span>
-                {!isFirebaseShopOwner && (
-                  <span className="text-slate-600">
-                    Connect Google (<strong>amonlineservicepvl@gmail.com</strong>) once for cross-device Firestore Cloud sync.
-                  </span>
-                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {!isFirebaseShopOwner && (
-                  <button
-                    type="button"
-                    onClick={() => void connectCloudOwnerSync()}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500 px-3.5 py-1.5 text-[11px] font-bold text-white shadow-sm transition-all hover:brightness-110 whitespace-nowrap"
-                  >
-                    <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Connect Cloud Sync</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => void handleDownloadFullBackup()}
@@ -2589,65 +2641,122 @@ export function OnlineBillingPaymentsSection({
 
                 {/* Mobile Card List */}
                 <div className="mt-3 space-y-2.5 sm:hidden">
-                  {savedCustomersList.map((cust) => (
-                    <div
-                      key={cust.phone}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-slate-900">
-                          {cust.name}
-                        </p>
-                        <p className="mt-0.5 text-xs tabular-nums text-slate-600">
-                          {cust.phone} ·{' '}
-                          <span className="font-bold text-blue-800">
-                            {cust.pointsBalance} pts
-                          </span>
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCustomerPhone(cust.phone);
-                            setCustomerName(cust.name);
-                          }}
-                          className="inline-flex min-h-[36px] items-center rounded-md border border-blue-200 bg-white px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                        >
-                          Load
-                        </button>
-                        {isAdmin && (
-                          confirmDeleteCreditPhone === cust.phone ? (
-                            <div className="flex items-center gap-1">
+                  {savedCustomersList.map((cust) => {
+                    const isEditingCredit = editingCreditPhone === cust.phone;
+                    return (
+                      <div
+                        key={cust.phone}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                      >
+                        {isEditingCredit ? (
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={editCreditName}
+                              onChange={(e) => setEditCreditName(e.target.value)}
+                              aria-label="Edit customer name"
+                              placeholder="Customer Name"
+                              className="min-h-[36px] w-full rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900"
+                            />
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                min={0}
+                                value={editCreditPoints}
+                                onChange={(e) => setEditCreditPoints(e.target.value)}
+                                aria-label="Edit credit points"
+                                className="min-h-[36px] w-28 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs tabular-nums"
+                              />
                               <button
                                 type="button"
-                                onClick={() => void handleDeleteCustomerCredit(cust.phone)}
-                                className="rounded-md bg-rose-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-800"
+                                onClick={() => void handleSaveCustomerCreditEdit(cust)}
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-md bg-emerald-700 px-3 text-xs font-semibold text-white"
                               >
-                                Confirm
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Save</span>
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteCreditPhone(null)}
-                                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                                onClick={() => setEditingCreditPhone(null)}
+                                className="inline-flex min-h-[36px] items-center rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700"
                               >
-                                No
+                                Cancel
                               </button>
                             </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteCreditPhone(cust.phone)}
-                              aria-label={`Delete credit record for ${cust.name}`}
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                            >
-                              <Trash2 className="h-4 w-4" aria-hidden="true" />
-                            </button>
-                          )
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-slate-900">
+                                {cust.name}
+                              </p>
+                              <p className="mt-0.5 text-xs tabular-nums text-slate-600">
+                                {cust.phone} ·{' '}
+                                <span className="font-bold text-blue-800">
+                                  {cust.pointsBalance} pts
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCustomerPhone(cust.phone);
+                                  setCustomerName(cust.name);
+                                }}
+                                className="inline-flex min-h-[36px] items-center rounded-md border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                              >
+                                Load
+                              </button>
+                              {isAdmin && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingCreditPhone(cust.phone);
+                                      setEditCreditName(cust.name);
+                                      setEditCreditPoints(String(cust.pointsBalance));
+                                    }}
+                                    aria-label={`Edit credit record for ${cust.name}`}
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-blue-700 hover:bg-blue-50"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                  {confirmDeleteCreditPhone === cust.phone ? (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteCustomerCredit(cust.phone)}
+                                        className="rounded-md bg-rose-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-800"
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteCreditPhone(null)}
+                                        className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                                      >
+                                        No
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteCreditPhone(cust.phone)}
+                                      aria-label={`Delete credit record for ${cust.name}`}
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                                    >
+                                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Desktop Table */}
@@ -2662,63 +2771,123 @@ export function OnlineBillingPaymentsSection({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {savedCustomersList.map((cust) => (
-                        <tr key={cust.phone}>
-                          <td className="py-2.5 pr-3 font-semibold text-slate-900">
-                            {cust.name}
-                          </td>
-                          <td className="py-2.5 px-2 tabular-nums text-slate-600">
-                            {cust.phone}
-                          </td>
-                          <td className="py-2.5 px-2 text-right font-bold tabular-nums text-blue-800">
-                            {cust.pointsBalance} pts
-                          </td>
-                          <td className="py-2.5 pl-2 text-right">
-                            <div className="inline-flex items-center gap-2.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCustomerPhone(cust.phone);
-                                  setCustomerName(cust.name);
-                                }}
-                                className="text-xs font-semibold text-blue-700 hover:underline"
-                              >
-                                Load
-                              </button>
-                              {isAdmin && (
-                                confirmDeleteCreditPhone === cust.phone ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDeleteCustomerCredit(cust.phone)}
-                                      className="rounded bg-rose-700 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-800"
-                                    >
-                                      Confirm
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteCreditPhone(null)}
-                                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </span>
-                                ) : (
+                      {savedCustomersList.map((cust) => {
+                        const isEditingCredit = editingCreditPhone === cust.phone;
+                        return (
+                          <tr key={cust.phone}>
+                            <td className="py-2.5 pr-3 font-semibold text-slate-900">
+                              {isEditingCredit ? (
+                                <input
+                                  type="text"
+                                  value={editCreditName}
+                                  onChange={(e) => setEditCreditName(e.target.value)}
+                                  aria-label="Edit customer name"
+                                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-900"
+                                />
+                              ) : (
+                                cust.name
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 tabular-nums text-slate-600">
+                              {cust.phone}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-bold tabular-nums text-blue-800">
+                              {isEditingCredit ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={editCreditPoints}
+                                  onChange={(e) => setEditCreditPoints(e.target.value)}
+                                  aria-label="Edit credit points"
+                                  className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right text-xs font-bold tabular-nums"
+                                />
+                              ) : (
+                                `${cust.pointsBalance} pts`
+                              )}
+                            </td>
+                            <td className="py-2.5 pl-2 text-right">
+                              {isEditingCredit ? (
+                                <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmDeleteCreditPhone(cust.phone)}
-                                    aria-label={`Delete credit record for ${cust.name}`}
-                                    className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:underline"
+                                    onClick={() => void handleSaveCustomerCreditEdit(cust)}
+                                    className="rounded bg-emerald-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-800"
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                    <span>Remove</span>
+                                    Save
                                   </button>
-                                )
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCreditPhone(null)}
+                                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-2.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCustomerPhone(cust.phone);
+                                      setCustomerName(cust.name);
+                                    }}
+                                    className="text-xs font-semibold text-blue-700 hover:underline"
+                                  >
+                                    Load
+                                  </button>
+                                  {isAdmin && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingCreditPhone(cust.phone);
+                                          setEditCreditName(cust.name);
+                                          setEditCreditPoints(String(cust.pointsBalance));
+                                        }}
+                                        aria-label={`Edit credit record for ${cust.name}`}
+                                        className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline"
+                                      >
+                                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                                        <span>Edit</span>
+                                      </button>
+                                      {confirmDeleteCreditPhone === cust.phone ? (
+                                        <span className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleDeleteCustomerCredit(cust.phone)
+                                            }
+                                            className="rounded bg-rose-700 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-800"
+                                          >
+                                            Confirm
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteCreditPhone(null)}
+                                            className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteCreditPhone(cust.phone)}
+                                          aria-label={`Delete credit record for ${cust.name}`}
+                                          className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:underline"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                          <span>Delete</span>
+                                        </button>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
                               )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2739,14 +2908,10 @@ export function OnlineBillingPaymentsSection({
                   <div className="flex items-center gap-2">
                     <ReceiptText className="h-4 w-4 text-emerald-700" aria-hidden="true" />
                     <h3 className="font-display text-base font-extrabold text-slate-950">
-                      Saved Bills (Permanent · Edit or Reprint)
+                      Saved Bills (Edit, Reprint &amp; Delete)
                     </h3>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                      Locked
-                    </span>
                     <span className="text-xs text-slate-500 tabular-nums">
                       {recentBills.length} saved
                     </span>
@@ -2773,7 +2938,7 @@ export function OnlineBillingPaymentsSection({
                           </span>
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => handleReprintSavedBill(bill)}
@@ -2785,17 +2950,39 @@ export function OnlineBillingPaymentsSection({
                         <button
                           type="button"
                           onClick={() => handleLoadBillForEdit(bill)}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-md border border-blue-200 bg-white px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                         >
                           <Pencil className="h-3 w-3" aria-hidden="true" />
                           <span>Edit</span>
                         </button>
-                        <span
-                          title="Permanent bill record (deletion disabled)"
-                          className="inline-flex h-9 w-8 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700"
-                        >
-                          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                        </span>
+                        {isAdmin &&
+                          (confirmDeleteBillNo === bill.billNo ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteSavedBill(bill.billNo)}
+                                className="rounded-md bg-rose-700 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-rose-800"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteBillNo(null)}
+                                className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBillNo(bill.billNo)}
+                              aria-label={`Delete bill ${bill.billNo}`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          ))}
                       </div>
                     </div>
                   ))}
@@ -2848,13 +3035,35 @@ export function OnlineBillingPaymentsSection({
                                 <Pencil className="h-3 w-3" aria-hidden="true" />
                                 <span>Edit</span>
                               </button>
-                              <span
-                                title="Permanent bill record (deletion disabled)"
-                                className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800"
-                              >
-                                <Lock className="h-3 w-3" aria-hidden="true" />
-                                <span>Saved</span>
-                              </span>
+                              {isAdmin &&
+                                (confirmDeleteBillNo === bill.billNo ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteSavedBill(bill.billNo)}
+                                      className="rounded bg-rose-700 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-800"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteBillNo(null)}
+                                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteBillNo(bill.billNo)}
+                                    aria-label={`Delete bill ${bill.billNo}`}
+                                    className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline"
+                                  >
+                                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                    <span>Delete</span>
+                                  </button>
+                                ))}
                             </div>
                           </td>
                         </tr>
@@ -2882,8 +3091,7 @@ export function OnlineBillingPaymentsSection({
                     All Customer Service Enquiries &amp; Requests
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Every enquiry from service counters, mobile login, Google portal, and
-                    contact form
+                    Every enquiry from service counters, customer portal, and contact form
                   </p>
                 </div>
               </div>
@@ -2937,10 +3145,63 @@ export function OnlineBillingPaymentsSection({
                         )}
                       </div>
 
-                      {item.notes && (
-                        <p className="mt-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700">
-                          {item.notes}
-                        </p>
+                      {editingEnquiryKey === `${item.kind}-${item.id}` ? (
+                        <div className="mt-2 flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={editEnquiryNotes}
+                            onChange={(e) => setEditEnquiryNotes(e.target.value)}
+                            aria-label="Edit enquiry notes"
+                            placeholder="Add or update notes..."
+                            className="min-h-[34px] flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (item.kind === 'enquiry') {
+                                void updateServiceEnquiryStatusInFirestore(
+                                  item.id,
+                                  item.status,
+                                  editEnquiryNotes.trim()
+                                );
+                              } else {
+                                void updateServiceRequestStatusInFirestore(
+                                  item.id,
+                                  item.status,
+                                  editEnquiryNotes.trim()
+                                );
+                              }
+                              setEditingEnquiryKey(null);
+                            }}
+                            className="rounded-md bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingEnquiryKey(null)}
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <p className="flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700">
+                            {item.notes || 'No notes yet'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingEnquiryKey(`${item.kind}-${item.id}`);
+                              setEditEnquiryNotes(item.notes);
+                            }}
+                            aria-label={`Edit notes for ${item.customerName}`}
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-blue-700 hover:bg-blue-50"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
                       )}
                     </div>
 

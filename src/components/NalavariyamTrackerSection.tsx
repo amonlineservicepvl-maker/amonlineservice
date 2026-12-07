@@ -22,6 +22,7 @@ import {
   formatIsoDateDisplay,
   getRenewalBadgeInfo,
   getTodayIsoDate,
+  isSchoolScholarshipRecord,
   NALAVARIYAM_BOARDS,
   NALAVARIYAM_SERVICES,
   NALAVARIYAM_STATUSES,
@@ -43,7 +44,7 @@ import {
   saveNalavariyamOnServer,
 } from '../utils/shopWorkspaceApi';
 
-type RecordFilter = 'all' | 'pending' | 'approved' | 'renewal';
+type RecordFilter = 'all' | 'scholarship' | 'pending' | 'success' | 'renewal';
 
 function formatTimestamp(): string {
   return new Intl.DateTimeFormat('en-IN', {
@@ -56,10 +57,13 @@ function formatTimestamp(): string {
 
 function getStatusTextClass(status: NalavariyamStatus): string {
   switch (status) {
+    case 'Success':
     case 'Approved / Active':
       return 'text-emerald-700';
-    case 'Renewal Due':
+    case 'Pending':
       return 'text-amber-700';
+    case 'Renewal Due':
+      return 'text-orange-700';
     case 'Rejected / Hold':
       return 'text-red-700';
     case 'Under Verification':
@@ -70,7 +74,7 @@ function getStatusTextClass(status: NalavariyamStatus): string {
 }
 
 export function NalavariyamTrackerSection() {
-  const { isFirebaseShopOwner, shopBearerToken } = useShopAuth();
+  const { isAdmin, isFirebaseShopOwner, shopBearerToken } = useShopAuth();
   const [records, setRecords] = useState<NalavariyamRecord[]>([]);
   const [filter, setFilter] = useState<RecordFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -170,7 +174,7 @@ export function NalavariyamTrackerSection() {
   const [renewalDate, setRenewalDate] = useState(() =>
     addYearsToIsoDate(getTodayIsoDate(), 5)
   );
-  const [status, setStatus] = useState<NalavariyamStatus>('Applied');
+  const [status, setStatus] = useState<NalavariyamStatus>('Pending');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -232,7 +236,7 @@ export function NalavariyamTrackerSection() {
       setNotes('');
       setAppliedDate(getTodayIsoDate());
       setRenewalDate(addYearsToIsoDate(getTodayIsoDate(), 5));
-      setStatus('Applied');
+      setStatus('Pending');
     } catch {
       setFormError('Could not save Nalavariyam customer record. Please try again.');
     } finally {
@@ -324,18 +328,64 @@ export function NalavariyamTrackerSection() {
     }
   };
 
+  const handleQuickStatusToggle = async (
+    rec: NalavariyamRecord,
+    nextStatus: 'Pending' | 'Success'
+  ) => {
+    const updatedRecord: NalavariyamRecord = {
+      ...rec,
+      status: nextStatus,
+      updatedAt: formatTimestamp(),
+    };
+    try {
+      const nextList = records.map((row) =>
+        row.id === updatedRecord.id ? updatedRecord : row
+      );
+      saveVaultSectionPatch({ nalavariyam: nextList });
+      setRecords(nextList);
+
+      if (isFirebaseShopOwner) {
+        await updateNalavariyamRecordInFirestore(updatedRecord);
+      }
+      if (shopBearerToken) {
+        await saveNalavariyamOnServer(shopBearerToken, updatedRecord);
+      }
+      setFormError(null);
+    } catch {
+      setFormError('Could not update status.');
+    }
+  };
+
   const metrics = useMemo(() => {
-    const approvedCount = records.filter((r) => r.status === 'Approved / Active').length;
+    const successCount = records.filter(
+      (r) => r.status === 'Success' || r.status === 'Approved / Active'
+    ).length;
     const pendingCount = records.filter(
-      (r) => r.status === 'Applied' || r.status === 'Under Verification'
+      (r) =>
+        r.status === 'Pending' ||
+        r.status === 'Applied' ||
+        r.status === 'Under Verification'
+    ).length;
+    const scholarshipRecords = records.filter((r) => isSchoolScholarshipRecord(r));
+    const scholarshipPending = scholarshipRecords.filter(
+      (r) =>
+        r.status === 'Pending' ||
+        r.status === 'Applied' ||
+        r.status === 'Under Verification'
+    ).length;
+    const scholarshipSuccess = scholarshipRecords.filter(
+      (r) => r.status === 'Success' || r.status === 'Approved / Active'
     ).length;
     const renewalCount = records.filter(
       (r) => getRenewalBadgeInfo(r.renewalDate, r.status).isUrgent
     ).length;
     return {
       total: records.length,
-      approvedCount,
+      successCount,
       pendingCount,
+      scholarshipTotal: scholarshipRecords.length,
+      scholarshipPending,
+      scholarshipSuccess,
       renewalCount,
     };
   }, [records]);
@@ -346,9 +396,13 @@ export function NalavariyamTrackerSection() {
       const renewalInfo = getRenewalBadgeInfo(rec.renewalDate, rec.status);
       const matchesFilter =
         filter === 'all' ||
+        (filter === 'scholarship' && isSchoolScholarshipRecord(rec)) ||
         (filter === 'pending' &&
-          (rec.status === 'Applied' || rec.status === 'Under Verification')) ||
-        (filter === 'approved' && rec.status === 'Approved / Active') ||
+          (rec.status === 'Pending' ||
+            rec.status === 'Applied' ||
+            rec.status === 'Under Verification')) ||
+        (filter === 'success' &&
+          (rec.status === 'Success' || rec.status === 'Approved / Active')) ||
         (filter === 'renewal' && renewalInfo.isUrgent);
 
       if (!matchesFilter) return false;
@@ -382,6 +436,8 @@ export function NalavariyamTrackerSection() {
     return `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`;
   };
 
+  if (!isAdmin) return null;
+
   return (
     <section
       id="nalavariyam-register"
@@ -406,12 +462,14 @@ export function NalavariyamTrackerSection() {
               <span className="text-blue-700 normal-case">TN Nalavariyam Customer Tracker</span>
             </p>
             <h2 className="font-display mt-2 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl [text-wrap:balance]">
-              Nalavariyam Application &amp; Renewal Register
+              Nalavariyam &amp; School Students Scholarship Register
             </h2>
             <p className="mt-2.5 text-base text-slate-600">
-              Record and update every customer&apos;s Nalavariyam Application No,
-              Registration No, Mobile No, Status, and Renewal Date—with quick WhatsApp
-              updates.
+              Track Nalavariyam applications, renewals, and{' '}
+              <strong className="text-slate-900">School Students Scholarship</strong>{' '}
+              claims with 1-click <strong className="text-amber-700">Pending</strong> /{' '}
+              <strong className="text-emerald-700">Success</strong> status updates and WhatsApp
+              alerts.
             </p>
           </div>
 
@@ -422,26 +480,27 @@ export function NalavariyamTrackerSection() {
                 <AnimatedCounter value={metrics.total} />
               </p>
             </div>
-            <div className="rounded-2xl border border-blue-200/90 bg-gradient-to-br from-blue-50/90 to-white px-4 py-3 shadow-2xs">
-              <span className="text-[11px] font-semibold text-blue-700">In Process</span>
-              <p className="font-display text-lg font-extrabold tabular-nums text-blue-700">
+            <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 to-white px-4 py-3 shadow-2xs">
+              <span className="text-[11px] font-semibold text-amber-800">Pending</span>
+              <p className="font-display text-lg font-extrabold tabular-nums text-amber-700">
                 <AnimatedCounter value={metrics.pendingCount} />
               </p>
             </div>
             <div className="rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 to-white px-4 py-3 shadow-2xs">
-              <span className="text-[11px] font-semibold text-emerald-700">Approved</span>
+              <span className="text-[11px] font-semibold text-emerald-700">Success</span>
               <p className="font-display text-lg font-extrabold tabular-nums text-emerald-700">
-                <AnimatedCounter value={metrics.approvedCount} />
+                <AnimatedCounter value={metrics.successCount} />
               </p>
             </div>
-            <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 to-white px-4 py-3 shadow-2xs">
-              <span className="text-[11px] font-semibold text-amber-800">Renewal Due</span>
-              <p
-                className={`font-display text-lg font-extrabold tabular-nums ${
-                  metrics.renewalCount > 0 ? 'text-amber-700' : 'text-emerald-700'
-                }`}
-              >
-                <AnimatedCounter value={metrics.renewalCount} />
+            <div className="rounded-2xl border border-violet-200/90 bg-gradient-to-br from-violet-50/90 to-white px-4 py-3 shadow-2xs">
+              <span className="text-[11px] font-semibold text-violet-800">
+                School Scholarship
+              </span>
+              <p className="font-display text-lg font-extrabold tabular-nums text-violet-700">
+                <AnimatedCounter value={metrics.scholarshipTotal} />
+              </p>
+              <p className="text-[10px] font-semibold tabular-nums text-slate-500">
+                {metrics.scholarshipPending} Pending · {metrics.scholarshipSuccess} Success
               </p>
             </div>
           </div>
@@ -460,12 +519,49 @@ export function NalavariyamTrackerSection() {
                 aria-hidden="true"
               />
               <div className="p-6">
-                <h3 className="font-display text-base font-bold text-slate-900">
-                  Add Customer Nalavariyam Entry
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Enter applicant IDs and renewal tracking details below.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900">
+                      Add Nalavariyam / Scholarship Entry
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Record applicant or student scholarship details below.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setServiceType('School Students Scholarship');
+                      setBoardType('School Students Scholarship Welfare');
+                      setStatus('Pending');
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                      serviceType === 'School Students Scholarship'
+                        ? 'border-violet-600 bg-violet-600 text-white'
+                        : 'border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100'
+                    }`}
+                  >
+                    School Students Scholarship
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setServiceType('New Nalavariyam ID Card Registration');
+                      setBoardType(NALAVARIYAM_BOARDS[0]);
+                      setStatus('Pending');
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                      serviceType !== 'School Students Scholarship'
+                        ? 'border-cyan-600 bg-cyan-600 text-white'
+                        : 'border-cyan-200 bg-cyan-50 text-cyan-800 hover:bg-cyan-100'
+                    }`}
+                  >
+                    Welfare Card / Claim
+                  </button>
+                </div>
 
                 {formError && (
                   <div
@@ -706,8 +802,9 @@ export function NalavariyamTrackerSection() {
                 {(
                   [
                     { id: 'all', label: 'All Records' },
-                    { id: 'pending', label: 'Applied / Pending' },
-                    { id: 'approved', label: 'Approved' },
+                    { id: 'scholarship', label: 'School Scholarship' },
+                    { id: 'pending', label: 'Pending' },
+                    { id: 'success', label: 'Success' },
                     { id: 'renewal', label: 'Renewal Alerts' },
                   ] as const
                 ).map((tab) => (
@@ -994,10 +1091,28 @@ export function NalavariyamTrackerSection() {
                           </div>
                         </div>
 
-                        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
-                          <span className={`font-bold ${getStatusTextClass(rec.status)}`}>
-                            {rec.status}
-                          </span>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`font-bold ${getStatusTextClass(rec.status)}`}>
+                              {rec.status}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleQuickStatusToggle(
+                                  rec,
+                                  rec.status === 'Success' ? 'Pending' : 'Success'
+                                )
+                              }
+                              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                                rec.status === 'Success'
+                                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                  : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                              }`}
+                            >
+                              {rec.status === 'Success' ? 'Set Pending' : 'Mark Success'}
+                            </button>
+                          </div>
                           <a
                             href={buildCustomerWhatsAppHref(rec)}
                             target="_blank"
@@ -1268,11 +1383,37 @@ export function NalavariyamTrackerSection() {
                                 )}
                               </td>
                               <td className="py-3 px-3">
-                                <span
-                                  className={`font-semibold ${getStatusTextClass(rec.status)}`}
-                                >
-                                  {rec.status}
-                                </span>
+                                <div className="flex flex-col items-start gap-1">
+                                  <span
+                                    className={`font-semibold ${getStatusTextClass(rec.status)}`}
+                                  >
+                                    {rec.status}
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleQuickStatusToggle(rec, 'Pending')}
+                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                        rec.status === 'Pending'
+                                          ? 'border-amber-600 bg-amber-500 text-white'
+                                          : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                      }`}
+                                    >
+                                      Pending
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleQuickStatusToggle(rec, 'Success')}
+                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                        rec.status === 'Success'
+                                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                                          : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                      }`}
+                                    >
+                                      Success
+                                    </button>
+                                  </div>
+                                </div>
                               </td>
                               <td className="py-3 px-4 text-right">
                                 <div className="inline-flex items-center gap-1.5">

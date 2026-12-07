@@ -96,9 +96,7 @@ export async function deleteShopBillOnServer(
   });
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(
-      data.error || 'Saved bills are permanent and cannot be deleted.'
-    );
+    throw new Error(data.error || 'Failed to delete saved bill.');
   }
 }
 
@@ -327,6 +325,7 @@ export async function saveStaffAccount(
   token: string,
   input: {
     username: string;
+    previousUsername?: string;
     fullName: string;
     phone?: string;
     password?: string;

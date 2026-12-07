@@ -32,6 +32,9 @@ import { ALL_BILLABLE_SERVICES } from './data/businessData';
 
 const WORKSPACE_HASH_MAP: Record<string, WorkspaceTabId> = {
   '#staff-workspace': 'staff-workspace',
+  '#staff-attendance-sheet': 'staff-workspace',
+  '#staff-payslips': 'staff-payslips',
+  '#services': 'services',
   '#billing': 'billing',
   '#staff-payroll': 'staff-payroll',
   '#stocks': 'stocks',
@@ -75,19 +78,35 @@ function AppContent() {
     return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
   }, []);
 
-  const focusWorkspaceHref = useCallback((href: string) => {
-    const mapped = WORKSPACE_HASH_MAP[href];
-    if (!mapped) return;
-    setWorkspaceTab((prev) => (prev === 'all' || prev === mapped ? prev : mapped));
-    window.requestAnimationFrame(() => {
+  const focusWorkspaceHref = useCallback(
+    (href: string) => {
+      const mapped = WORKSPACE_HASH_MAP[href];
+      if (!mapped) return;
+      if (
+        !isAdmin &&
+        (mapped === 'billing' ||
+          mapped === 'stocks' ||
+          mapped === 'staff-payroll' ||
+          mapped === 'nalavariyam-register')
+      ) {
+        return;
+      }
+      if (mapped === 'services') {
+        setWorkspaceTab('all');
+      } else {
+        setWorkspaceTab((prev) => (prev === 'all' || prev === mapped ? prev : mapped));
+      }
       window.requestAnimationFrame(() => {
-        const el = document.querySelector(href);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+        window.requestAnimationFrame(() => {
+          const el = document.querySelector(href);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
       });
-    });
-  }, []);
+    },
+    [isAdmin]
+  );
 
   useEffect(() => {
     const onWorkspaceFocus = (event: Event) => {
@@ -226,12 +245,24 @@ function AppContent() {
   };
 
   const handleWorkspaceTabChange = (nextTab: WorkspaceTabId) => {
+    if (nextTab === 'services') {
+      setWorkspaceTab('all');
+      window.requestAnimationFrame(() => {
+        document.getElementById('services')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      });
+      return;
+    }
     setWorkspaceTab(nextTab);
     if (nextTab !== 'all') {
       window.requestAnimationFrame(() => {
-        document.getElementById(nextTab)?.scrollIntoView({
-          behavior: 'smooth',
-          block: 'start',
+        window.requestAnimationFrame(() => {
+          document.getElementById(nextTab)?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
         });
       });
     }
@@ -300,55 +331,63 @@ function AppContent() {
               isStaff={isStaff}
               displayName={workspaceDisplayName}
             />
-            <div
-              className={
-                workspaceTab === 'all' || workspaceTab === 'staff-workspace'
-                  ? 'block'
-                  : 'hidden print:block'
-              }
-            >
-              <StaffAttendancePayslipSection />
-            </div>
-            <div
-              className={
-                workspaceTab === 'all' || workspaceTab === 'billing'
-                  ? 'block'
-                  : 'hidden print:block'
-              }
-            >
-              <OnlineBillingPaymentsSection
-                billItems={billItems}
-                setBillItems={setBillItems}
-                billSectionRef={billSectionRef}
-              />
-            </div>
-            <div
-              className={
-                workspaceTab === 'all' || workspaceTab === 'staff-payroll'
-                  ? 'block'
-                  : 'hidden print:block'
-              }
-            >
-              <AdminStaffPayrollSection />
-            </div>
-            <div
-              className={
-                workspaceTab === 'all' || workspaceTab === 'stocks'
-                  ? 'block'
-                  : 'hidden print:block'
-              }
-            >
-              <StocksAssetsSection />
-            </div>
-            <div
-              className={
-                workspaceTab === 'all' || workspaceTab === 'nalavariyam-register'
-                  ? 'block'
-                  : 'hidden print:block'
-              }
-            >
-              <NalavariyamTrackerSection />
-            </div>
+            {isStaff && (
+              <div
+                className={
+                  workspaceTab === 'all' ||
+                  workspaceTab === 'staff-workspace' ||
+                  workspaceTab === 'staff-payslips'
+                    ? 'block'
+                    : 'hidden print:block'
+                }
+              >
+                <StaffAttendancePayslipSection />
+              </div>
+            )}
+            {isAdmin && (
+              <>
+                <div
+                  className={
+                    workspaceTab === 'all' || workspaceTab === 'billing'
+                      ? 'block'
+                      : 'hidden print:block'
+                  }
+                >
+                  <OnlineBillingPaymentsSection
+                    billItems={billItems}
+                    setBillItems={setBillItems}
+                    billSectionRef={billSectionRef}
+                  />
+                </div>
+                <div
+                  className={
+                    workspaceTab === 'all' || workspaceTab === 'staff-payroll'
+                      ? 'block'
+                      : 'hidden print:block'
+                  }
+                >
+                  <AdminStaffPayrollSection />
+                </div>
+                <div
+                  className={
+                    workspaceTab === 'all' || workspaceTab === 'stocks'
+                      ? 'block'
+                      : 'hidden print:block'
+                  }
+                >
+                  <StocksAssetsSection />
+                </div>
+                <div
+                  className={
+                    workspaceTab === 'all' || workspaceTab === 'nalavariyam-register'
+                      ? 'block'
+                      : 'hidden print:block'
+                  }
+                >
+                  <NalavariyamTrackerSection />
+                </div>
+              </>
+            )}
           </>
         )}
 

@@ -267,6 +267,7 @@ export function ServicesSection({
 }: ServicesSectionProps) {
   const {
     user,
+    isAdmin,
     isShopOwner,
     isCustomer,
     isPhoneOtpCustomer,
@@ -403,11 +404,9 @@ export function ServicesSection({
             ? 'google'
             : 'guest';
       const source =
-        isMobileCustomer || isPhoneOtpCustomer
+        isMobileCustomer || isPhoneOtpCustomer || user
           ? 'Mobile Customer Portal'
-          : user
-            ? 'Google Customer Portal'
-            : 'Service Counter';
+          : 'Service Counter';
 
       const payload = {
         id,
@@ -1088,7 +1087,7 @@ export function ServicesSection({
                             </div>
                           )}
 
-                          {isShopOwner ? (
+                          {isAdmin ? (
                             <button
                               type="button"
                               onClick={() => handleQuickAdd(item)}
@@ -1111,6 +1110,16 @@ export function ServicesSection({
                                 </>
                               )}
                             </button>
+                          ) : isShopOwner && portal ? (
+                            <a
+                              href={portal.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${CATEGORY_ACCENTS[activeModalCategory.id].buttonTint}`}
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Open</span>
+                            </a>
                           ) : (
                             <button
                               type="button"
@@ -1148,17 +1157,19 @@ export function ServicesSection({
                         <span>Open {activeModalCategory.portalName}</span>
                       </a>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onAddCategoryToBill(activeModalCategory.items);
-                          setActiveModalId(null);
-                        }}
-                        className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg border px-4 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${CATEGORY_ACCENTS[activeModalCategory.id].buttonTint}`}
-                      >
-                        <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>Add All {activeModalCategory.items.length} to Bill</span>
-                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAddCategoryToBill(activeModalCategory.items);
+                            setActiveModalId(null);
+                          }}
+                          className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg border px-4 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${CATEGORY_ACCENTS[activeModalCategory.id].buttonTint}`}
+                        >
+                          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>Add All {activeModalCategory.items.length} to Bill</span>
+                        </button>
+                      )}
                     </>
                   ) : (
                     <>

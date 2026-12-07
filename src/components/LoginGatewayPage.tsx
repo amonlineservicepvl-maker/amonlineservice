@@ -20,7 +20,6 @@ import {
   RotateCcw,
   ShieldCheck,
   Smartphone,
-  UserCheck,
   UserPlus,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -144,7 +143,6 @@ export function PortalLoginCard() {
     otpPhonePending,
     phoneOtpNeedsSetup,
     phoneOtpErrorKind,
-    googleSignInNeedsNewTab,
     unauthorizedDomainHost,
     authError,
     clearAuthError,
@@ -159,8 +157,6 @@ export function PortalLoginCard() {
     completeCustomerPasswordReset,
     completeAdminPasswordReset,
     changeAdminPassword,
-    signInWithGoogle,
-    signInWithGoogleRedirect,
     signInWithMobileCustomer,
     sendCustomerPhoneOtp,
     verifyCustomerPhoneOtp,
@@ -730,8 +726,6 @@ export function PortalLoginCard() {
   const activeError = localError || authError;
   const currentHost =
     typeof window !== 'undefined' ? window.location.hostname : '';
-  const isTopLevelWindow =
-    typeof window !== 'undefined' && window.self === window.top;
   const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
   const firebaseAuthorizedDomainsUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
@@ -1059,43 +1053,6 @@ export function PortalLoginCard() {
                         <strong>India (+91)</strong> is allowed under{' '}
                         <strong>Settings → SMS region policy</strong>.
                       </p>
-                    )}
-                  </div>
-                )}
-
-                {googleSignInNeedsNewTab && typeof window !== 'undefined' && (
-                  <div className="rounded-lg border border-amber-200 bg-white p-2.5 text-[11px] leading-relaxed text-slate-700">
-                    {isTopLevelWindow ? (
-                      <>
-                        <p>
-                          Popups were blocked by your browser. Continue with full-page
-                          redirect instead:
-                        </p>
-                        <button
-                          type="button"
-                          disabled={signingIn}
-                          onClick={() => void signInWithGoogleRedirect(activePortal)}
-                          className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-                        >
-                          <span>Continue with Full-Page Google Login</span>
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <p>
-                          Embedded preview blocked Google popups. Open the app in a full
-                          browser tab to continue:
-                        </p>
-                        <a
-                          href={window.location.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
-                        >
-                          <span>Open in New Tab</span>
-                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                        </a>
-                      </>
                     )}
                   </div>
                 )}
@@ -1742,45 +1699,6 @@ export function PortalLoginCard() {
 
                       <div ref={recaptchaContainerRef} className="min-h-0" />
 
-                      <div className="relative flex items-center py-0.5">
-                        <div className="flex-grow border-t border-slate-200" />
-                        <span className="mx-3 shrink-0 text-[11px] font-medium text-slate-400">
-                          or continue with Google
-                        </span>
-                        <div className="flex-grow border-t border-slate-200" />
-                      </div>
-
-                      <div className="space-y-2">
-                        <button
-                          type="button"
-                          disabled={signingIn}
-                          onClick={() => void signInWithGoogle('login')}
-                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-                        >
-                          <UserCheck
-                            className="h-4 w-4 shrink-0 text-blue-700"
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {signingIn ? 'Opening Google...' : 'Continue with Google Account'}
-                          </span>
-                        </button>
-
-                        {isTopLevelWindow && (
-                          <p className="text-center text-[11px] text-slate-500">
-                            Popup blocked?{' '}
-                            <button
-                              type="button"
-                              disabled={signingIn}
-                              onClick={() => void signInWithGoogleRedirect('login')}
-                              className="font-semibold text-blue-700 hover:underline disabled:opacity-60"
-                            >
-                              Use Full-Page Google Redirect
-                            </button>
-                          </p>
-                        )}
-                      </div>
-
                       {(shopServerAvailable === false ||
                         phoneOtpNeedsSetup ||
                         showQuickMobileFallback) && (
@@ -1901,11 +1819,11 @@ export function PortalLoginCard() {
                           <>
                             Ensure the Vercel Serverless{' '}
                             <code className="font-mono font-semibold">/api</code> functions are
-                            deployed and retry below. Meanwhile, sign up with Google below or use{' '}
+                            deployed and retry below. Meanwhile, use{' '}
                           </>
                         ) : (
                           <>
-                            You can retry the server check, sign up with Google below, or switch to{' '}
+                            You can retry the server check or switch to{' '}
                           </>
                         )}
                         <button
@@ -2102,29 +2020,6 @@ export function PortalLoginCard() {
                       </button>
                     </p>
                   </form>
-
-                  <div className="relative flex items-center py-0.5">
-                    <div className="flex-grow border-t border-slate-200" />
-                    <span className="mx-3 shrink-0 text-[11px] font-medium text-slate-400">
-                      or sign up with Google
-                    </span>
-                    <div className="flex-grow border-t border-slate-200" />
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={signingIn}
-                    onClick={() => void signInWithGoogle('signup')}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <UserCheck
-                      className="h-4 w-4 shrink-0 text-teal-700"
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {signingIn ? 'Opening Google...' : 'Sign Up with Google Account'}
-                    </span>
-                  </button>
                 </motion.div>
               )}
 
@@ -2142,8 +2037,8 @@ export function PortalLoginCard() {
                     <p className="font-bold">Admin-Issued Staff Login Only</p>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-emerald-900">
                       Sign in with the Staff ID &amp; Password sent to your mobile by
-                      Admin to mark attendance, download salary pay slips, and operate the
-                      counter.
+                      Admin to mark attendance, download salary pay slips, and access shop
+                      services.
                     </p>
                   </div>
 
@@ -2387,27 +2282,23 @@ export function PortalLoginCard() {
                           <button
                             type="button"
                             disabled={signingIn}
-                            onClick={() => void handleAdminForgotRequest(true)}
+                            onClick={() => void handleAdminForgotRequest(false)}
                             className={`inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all disabled:opacity-60 whitespace-nowrap ${meta.primaryBtnGradient}`}
                           >
-                            <UserCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <MailCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                             <span>
                               {signingIn
-                                ? 'Verifying Owner Google...'
-                                : 'Verify Owner Email via Google & Get Reset Link'}
+                                ? 'Sending Reset Link...'
+                                : `Send Reset Link to ${SHOP_OWNER_EMAIL}`}
                             </span>
                           </button>
 
-                          {emailDeliveryConfigured && (
-                            <button
-                              type="button"
-                              disabled={signingIn}
-                              onClick={() => void handleAdminForgotRequest(false)}
-                              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-rose-300 bg-white px-4 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-60 whitespace-nowrap"
-                            >
-                              <MailCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                              <span>Send Reset Link to {SHOP_OWNER_EMAIL}</span>
-                            </button>
+                          {!emailDeliveryConfigured && (
+                            <p className="text-[11px] leading-relaxed text-slate-600">
+                              If email delivery is not configured on this server, switch to{' '}
+                              <strong>Use Current Password</strong> above to change your Admin
+                              password directly.
+                            </p>
                           )}
                         </div>
                       ) : (
@@ -2742,15 +2633,13 @@ export function PortalLoginCard() {
                               <code className="font-mono font-semibold">/api</code> functions and{' '}
                               <code className="font-mono font-semibold">SHOP_ADMIN_USERNAME</code> /{' '}
                               <code className="font-mono font-semibold">SHOP_ADMIN_PASSWORD</code>{' '}
-                              environment variables are deployed. You can unlock Admin Portal right
-                              now using <strong>Sign In with Google (Owner Email)</strong> below.
+                              environment variables are deployed, then click Retry below.
                             </>
                           ) : (
                             <>
                               Click Retry below to reconnect to{' '}
-                              <code className="font-mono font-semibold">/api/admin/login</code>, or
-                              unlock Admin Portal immediately using{' '}
-                              <strong>Sign In with Google (Owner Email)</strong> below.
+                              <code className="font-mono font-semibold">/api/admin/login</code> and
+                              sign in with your Admin Username &amp; Password.
                             </>
                           )}
                         </p>
@@ -2986,51 +2875,6 @@ export function PortalLoginCard() {
                         </span>
                       </button>
                     </form>
-                  )}
-
-                  {adminResetStep === 'none' && (
-                    <>
-                      <div className="relative flex items-center py-0.5">
-                        <div className="flex-grow border-t border-slate-200" />
-                        <span className="mx-3 shrink-0 text-[11px] font-medium text-slate-400">
-                          or Google Owner Sync
-                        </span>
-                        <div className="flex-grow border-t border-slate-200" />
-                      </div>
-
-                      <div className="space-y-2">
-                        <button
-                          type="button"
-                          disabled={signingIn}
-                          onClick={() => void signInWithGoogle('shop')}
-                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-                        >
-                          <UserCheck
-                            className="h-4 w-4 shrink-0 text-rose-700"
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {signingIn
-                              ? 'Verifying Google Owner...'
-                              : `Google Sign-In (${SHOP_OWNER_EMAIL})`}
-                          </span>
-                        </button>
-
-                        {isTopLevelWindow && (
-                          <p className="text-center text-[11px] text-slate-500">
-                            Popup blocked?{' '}
-                            <button
-                              type="button"
-                              disabled={signingIn}
-                              onClick={() => void signInWithGoogleRedirect('shop')}
-                              className="font-semibold text-blue-700 hover:underline disabled:opacity-60"
-                            >
-                              Use Full-Page Google Redirect
-                            </button>
-                          </p>
-                        )}
-                      </div>
-                    </>
                   )}
                 </motion.div>
               )}

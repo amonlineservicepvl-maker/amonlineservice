@@ -708,7 +708,7 @@ export function CustomerPortalSection({
                       </strong>
                       , your printed receipt &amp; UPI payment link will be sent directly
                       via SMS or WhatsApp. To view synced digital bill history anytime,
-                      sign in with a Google email account.
+                      sign in with your Mobile/Email &amp; Password account or SMS OTP.
                     </p>
                   ) : myBills.length === 0 ? (
                     <p className="mt-4 rounded-2xl border border-dashed border-slate-300/80 bg-white/50 p-6 text-center text-xs text-slate-500">

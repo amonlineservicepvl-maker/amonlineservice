@@ -1,4 +1,5 @@
 import { BUSINESS_INFO } from '../data/businessData';
+import { getAttendanceCycleRange } from './attendanceCycle';
 import type { StaffPayslipRecord } from './shopWorkspaceApi';
 
 const STUDIO_STAMP_IMAGE =
@@ -45,6 +46,7 @@ export function formatInr(amount: number): string {
 export function downloadPrintablePayslipHtml(payslip: StaffPayslipRecord): void {
   const safePayslipNo = escapeHtml(payslip.payslipNo);
   const safeMonthLabel = escapeHtml(formatMonthLabel(payslip.month));
+  const safeCycleRange = escapeHtml(getAttendanceCycleRange(payslip.month).rangeLabel);
   const safeStaffName = escapeHtml(payslip.staffName);
   const safeStaffUser = escapeHtml(payslip.staffUsername);
   const safeDesignation = escapeHtml(payslip.designation || 'Counter Staff');
@@ -187,6 +189,7 @@ export function downloadPrintablePayslipHtml(payslip: StaffPayslipRecord): void 
       <div class="slip-tag">
         <p class="slip-title">SALARY PAY SLIP</p>
         <p class="slip-meta">${safeMonthLabel} · #${safePayslipNo}</p>
+        <p class="slip-meta">Cycle: ${safeCycleRange}</p>
       </div>
     </div>
 
@@ -205,7 +208,7 @@ export function downloadPrintablePayslipHtml(payslip: StaffPayslipRecord): void 
           <span class="val">${safeDesignation}</span>
         </div>
         <div>
-          <span class="label">Attendance Summary</span>
+          <span class="label">Attendance Cycle (${safeCycleRange})</span>
           <span class="val">${payslip.workedDays} Present · ${payslip.halfDays} Half · ${payslip.leaveDays} Leave (of ${payslip.totalWorkingDays} days)</span>
         </div>
         <div>

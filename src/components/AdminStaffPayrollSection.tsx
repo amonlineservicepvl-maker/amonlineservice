@@ -32,6 +32,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
 import {
+  formatDayBoxParts,
+  getAttendanceCycleRange,
+  getCycleMonthForDate,
+  isDateInAttendanceCycle,
+} from '../utils/attendanceCycle';
+import {
   downloadPrintablePayslipHtml,
   formatInr,
   formatMonthLabel,
@@ -126,17 +132,8 @@ function normalizeIndianPhone(input: string): string {
   return digits;
 }
 
-function getMonthDayStrings(monthStr: string): string[] {
-  const match = /^(\d{4})-(\d{2})$/.exec(monthStr);
-  if (!match) return [];
-  const year = Number(match[1]);
-  const monthIdx = Number(match[2]) - 1;
-  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-  const list: string[] = [];
-  for (let d = 1; d <= daysInMonth; d += 1) {
-    list.push(`${monthStr}-${String(d).padStart(2, '0')}`);
-  }
-  return list;
+function getCycleDayStrings(cycleMonth: string): string[] {
+  return getAttendanceCycleRange(cycleMonth).days;
 }
 
 function getAttendanceBadgeClass(status: AttendanceStatus): string {
@@ -249,7 +246,7 @@ export function AdminStaffPayrollSection() {
 
   // Tab 2: Attendance Monitor & Entry
   const [filterMonth, setFilterMonth] = useState(() =>
-    new Date().toISOString().slice(0, 7)
+    getCycleMonthForDate(new Date().toISOString().slice(0, 10))
   );
   const [filterStaff, setFilterStaff] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | AttendanceStatus>('ALL');
@@ -269,7 +266,9 @@ export function AdminStaffPayrollSection() {
   // Tab 3: Salary & Pay Slip Entry
   const [editingPayslipId, setEditingPayslipId] = useState<string | null>(null);
   const [payStaffUsername, setPayStaffUsername] = useState('');
-  const [payMonth, setPayMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [payMonth, setPayMonth] = useState(() =>
+    getCycleMonthForDate(new Date().toISOString().slice(0, 10))
+  );
   const [payslipNo, setPayslipNo] = useState('');
   const [payWorkingDays, setPayWorkingDays] = useState('26');
   const [payWorkedDays, setPayWorkedDays] = useState('26');
@@ -391,8 +390,8 @@ export function AdminStaffPayrollSection() {
         setAttDate((prev) => prev || data.todayIst);
         setRollCallDate((prev) => prev || data.todayIst);
         setPayDate((prev) => prev || data.todayIst);
-        setFilterMonth((prev) => prev || data.todayIst.slice(0, 7));
-        setPayMonth((prev) => prev || data.todayIst.slice(0, 7));
+        setFilterMonth((prev) => prev || getCycleMonthForDate(data.todayIst));
+        setPayMonth((prev) => prev || getCycleMonthForDate(data.todayIst));
       }
     } catch (err) {
       if (vault.attendance.length > 0) setAttendanceRecords(vault.attendance);
@@ -518,7 +517,7 @@ export function AdminStaffPayrollSection() {
       const matching = attendanceRecords.filter(
         (rec) =>
           rec.staffUsername.toLowerCase() === username.toLowerCase() &&
-          rec.date.startsWith(month)
+          isDateInAttendanceCycle(rec.date, month)
       );
       let present = 0;
       let halfDay = 0;
@@ -580,12 +579,22 @@ export function AdminStaffPayrollSection() {
     return { present, absent, halfDay, leave, notMarked };
   }, [staffOptions, rollCallByStaff]);
 
-  const monthDays = useMemo(() => getMonthDayStrings(filterMonth), [filterMonth]);
+  const filterCycleRange = useMemo(
+    () => getAttendanceCycleRange(filterMonth),
+    [filterMonth]
+  );
+
+  const payCycleRange = useMemo(
+    () => getAttendanceCycleRange(payMonth),
+    [payMonth]
+  );
+
+  const monthDays = useMemo(() => getCycleDayStrings(filterMonth), [filterMonth]);
 
   const monthlyMatrixByStaff = useMemo(() => {
     const outer = new Map<string, Map<string, StaffAttendanceRecord>>();
     for (const rec of attendanceRecords) {
-      if (!rec.date.startsWith(filterMonth)) continue;
+      if (!isDateInAttendanceCycle(rec.date, filterMonth)) continue;
       const key = rec.staffUsername.toLowerCase();
       let inner = outer.get(key);
       if (!inner) {
@@ -599,7 +608,7 @@ export function AdminStaffPayrollSection() {
 
   const filteredAttendance = useMemo(() => {
     return attendanceRecords.filter((rec) => {
-      const monthMatch = !filterMonth || rec.date.startsWith(filterMonth);
+      const monthMatch = !filterMonth || isDateInAttendanceCycle(rec.date, filterMonth);
       const staffMatch =
         filterStaff === 'ALL' ||
         rec.staffUsername.toLowerCase() === filterStaff.toLowerCase();
@@ -691,6 +700,7 @@ export function AdminStaffPayrollSection() {
     try {
       const { account: saved, smsDelivery } = await saveStaffAccount(shopBearerToken, {
         username: cleanUser,
+        ...(editingStaffUsername ? { previousUsername: editingStaffUsername } : {}),
         fullName: staffFullNameInput.trim() || cleanUser,
         phone: cleanPhone,
         designation: staffDesignationInput.trim() || 'Counter Staff',
@@ -698,10 +708,32 @@ export function AdminStaffPayrollSection() {
       });
       setStaffAccounts((prev) => {
         const filtered = prev.filter(
-          (item) => item.username.toLowerCase() !== saved.username.toLowerCase()
+          (item) =>
+            item.username.toLowerCase() !== saved.username.toLowerCase() &&
+            (!editingStaffUsername ||
+              item.username.toLowerCase() !== editingStaffUsername.toLowerCase())
         );
         return [saved, ...filtered];
       });
+      if (
+        editingStaffUsername &&
+        editingStaffUsername.toLowerCase() !== saved.username.toLowerCase()
+      ) {
+        const vault = loadPermanentVault();
+        const nextProfiles = { ...vault.staffProfiles };
+        const oldKey = editingStaffUsername.toLowerCase();
+        if (nextProfiles[oldKey]) {
+          nextProfiles[saved.username.toLowerCase()] = {
+            ...nextProfiles[oldKey],
+            username: saved.username,
+            fullName: saved.fullName,
+            phone: saved.phone ?? '',
+            designation: saved.designation ?? 'Counter Staff',
+          };
+          delete nextProfiles[oldKey];
+          saveVaultSectionPatch({ staffProfiles: nextProfiles });
+        }
+      }
       if (issuedPassword && saved.phone) {
         setLastIssuedStaffMessage({
           fullName: saved.fullName,
@@ -766,6 +798,13 @@ export function AdminStaffPayrollSection() {
       setStaffAccounts((prev) =>
         prev.filter((item) => item.username.toLowerCase() !== username.toLowerCase())
       );
+      const vault = loadPermanentVault();
+      const targetKey = username.toLowerCase();
+      if (vault.staffProfiles[targetKey]) {
+        const nextProfiles = { ...vault.staffProfiles };
+        delete nextProfiles[targetKey];
+        saveVaultSectionPatch({ staffProfiles: nextProfiles });
+      }
       setConfirmDeleteStaffUsername(null);
       if (editingStaffUsername?.toLowerCase() === username.toLowerCase()) {
         setEditingStaffUsername(null);
@@ -774,7 +813,7 @@ export function AdminStaffPayrollSection() {
         setStaffPhoneInput('');
         setStaffPasswordInput('');
       }
-      setSuccess(`Removed Staff login "${username}".`);
+      setSuccess(`Deleted Staff login "${username}" completely.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete staff account.');
     } finally {
@@ -1642,11 +1681,10 @@ export function AdminStaffPayrollSection() {
                     <input
                       id="staff-mgmt-username"
                       type="text"
-                      disabled={Boolean(editingStaffUsername)}
                       value={staffUsernameInput}
                       onChange={(e) => setStaffUsernameInput(e.target.value)}
                       placeholder="e.g., amstaff1"
-                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 focus:border-slate-900 focus:outline-none"
+                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
                     />
                   </div>
 
@@ -2305,8 +2343,10 @@ export function AdminStaffPayrollSection() {
                         Monthly Attendance Box Sheet · {formatMonthLabel(filterMonth)}
                       </h3>
                       <p className="mt-0.5 text-[11px] text-slate-600">
-                        Click any date box below to mark Green (P = Present) or Red (A =
-                        Absent). Choose your Box Click Mode on the right.
+                        Cycle:{' '}
+                        <strong className="text-blue-800">{filterCycleRange.rangeLabel}</strong>{' '}
+                        (20th to 20th · {filterCycleRange.totalDays} days). Click any date box to
+                        mark Green (P = Present) or Red (A = Absent).
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -2381,16 +2421,22 @@ export function AdminStaffPayrollSection() {
                             <th className="sticky left-0 z-10 bg-slate-50 py-2 pr-3 pl-2 font-bold whitespace-nowrap">
                               Staff Member
                             </th>
-                            {monthDays.map((dayStr) => (
-                              <th
-                                key={dayStr}
-                                className={`px-1 py-2 text-center font-mono font-semibold tabular-nums ${
-                                  dayStr === todayIst ? 'bg-blue-50 text-blue-800' : ''
-                                }`}
-                              >
-                                {dayStr.slice(8, 10)}
-                              </th>
-                            ))}
+                            {monthDays.map((dayStr) => {
+                              const parts = formatDayBoxParts(dayStr);
+                              return (
+                                <th
+                                  key={dayStr}
+                                  className={`px-1 py-2 text-center font-mono font-semibold tabular-nums leading-tight ${
+                                    dayStr === todayIst ? 'bg-blue-50 text-blue-800' : ''
+                                  }`}
+                                >
+                                  <span className="block text-[9px] font-sans font-bold uppercase text-slate-400">
+                                    {parts.monthShort}
+                                  </span>
+                                  <span>{parts.dayNum}</span>
+                                </th>
+                              );
+                            })}
                             <th className="px-2 py-2 text-center font-bold text-emerald-700">
                               P
                             </th>
@@ -2855,7 +2901,7 @@ export function AdminStaffPayrollSection() {
                   {selectedSalaryStaffStats && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-950">
                       <span className="tabular-nums">
-                        Attendance ({formatMonthLabel(payMonth)}):{' '}
+                        Cycle ({payCycleRange.rangeLabel}):{' '}
                         <strong className="text-emerald-700">
                           {selectedSalaryStaffStats.present} Present
                         </strong>{' '}
@@ -2899,7 +2945,7 @@ export function AdminStaffPayrollSection() {
                         id="pay-working-days"
                         type="number"
                         min={1}
-                        max={31}
+                        max={32}
                         value={payWorkingDays}
                         onChange={(e) => setPayWorkingDays(e.target.value)}
                         className="mt-1 block min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs tabular-nums text-slate-900"

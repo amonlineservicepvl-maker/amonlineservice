@@ -27,6 +27,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
 import {
+  formatDayBoxParts,
+  getAttendanceCycleRange,
+  getCycleMonthForDate,
+  isDateInAttendanceCycle,
+} from '../utils/attendanceCycle';
+import {
   downloadPrintablePayslipHtml,
   formatInr,
   formatMonthLabel,
@@ -95,31 +101,24 @@ function getInitials(name: string): string {
   return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
 }
 
-const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-
 interface MonthBoxDay {
   dateStr: string;
-  dayNum: number;
+  dayNum: string;
+  monthShort: string;
   weekdayLabel: string;
 }
 
-function buildMonthBoxDays(monthStr: string): MonthBoxDay[] {
-  const match = /^(\d{4})-(\d{2})$/.exec(monthStr);
-  if (!match) return [];
-  const year = Number(match[1]);
-  const monthIdx = Number(match[2]) - 1;
-  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-  const list: MonthBoxDay[] = [];
-  for (let d = 1; d <= daysInMonth; d += 1) {
-    const dateStr = `${monthStr}-${String(d).padStart(2, '0')}`;
-    const weekdayIdx = new Date(year, monthIdx, d).getDay();
-    list.push({
+function buildCycleBoxDays(cycleMonth: string): MonthBoxDay[] {
+  const { days } = getAttendanceCycleRange(cycleMonth);
+  return days.map((dateStr) => {
+    const parts = formatDayBoxParts(dateStr);
+    return {
       dateStr,
-      dayNum: d,
-      weekdayLabel: SHORT_WEEKDAYS[weekdayIdx] ?? '',
-    });
-  }
-  return list;
+      dayNum: parts.dayNum,
+      monthShort: parts.monthShort,
+      weekdayLabel: parts.weekdayShort,
+    };
+  });
 }
 
 function getStatusBadgeClasses(status: AttendanceStatus): string {
@@ -157,7 +156,7 @@ export function StaffAttendancePayslipSection() {
     new Date().toISOString().slice(0, 10)
   );
   const [selectedMonth, setSelectedMonth] = useState(() =>
-    new Date().toISOString().slice(0, 7)
+    getCycleMonthForDate(new Date().toISOString().slice(0, 10))
   );
   const [staffProfile, setStaffProfile] = useState<StaffEmployeeProfile | null>(null);
   const [attendance, setAttendance] = useState<StaffAttendanceRecord[]>([]);
@@ -275,7 +274,7 @@ export function StaffAttendancePayslipSection() {
       });
 
       if (data.todayIst) {
-        setSelectedMonth((prev) => prev || data.todayIst.slice(0, 7));
+        setSelectedMonth((prev) => prev || getCycleMonthForDate(data.todayIst));
       }
     } catch (err) {
       const staffKey = (shopAdminUsername || '').toLowerCase();
@@ -320,13 +319,18 @@ export function StaffAttendancePayslipSection() {
     return map;
   }, [attendance]);
 
+  const cycleRange = useMemo(
+    () => getAttendanceCycleRange(selectedMonth),
+    [selectedMonth]
+  );
+
   const monthBoxDays = useMemo(
-    () => buildMonthBoxDays(selectedMonth),
+    () => buildCycleBoxDays(selectedMonth),
     [selectedMonth]
   );
 
   const monthAttendance = useMemo(
-    () => attendance.filter((rec) => rec.date.startsWith(selectedMonth)),
+    () => attendance.filter((rec) => isDateInAttendanceCycle(rec.date, selectedMonth)),
     [attendance, selectedMonth]
   );
 
@@ -545,13 +549,14 @@ export function StaffAttendancePayslipSection() {
               </span>
             </p>
             <h2 className="font-display mt-1.5 text-2xl font-extrabold tracking-tight text-slate-950 sm:text-3xl">
-              {displayName} — Attendance &amp; Pay Slips
+              {displayName} — Attendance, Pay Slips &amp; Services
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Click any date box below to mark{' '}
-              <strong className="text-emerald-700">Present (Green)</strong> or{' '}
-              <strong className="text-rose-700">Absent (Red)</strong>. Admin sees all
-              updated boxes live.
+              Attendance month cycle:{' '}
+              <strong className="font-semibold text-blue-800">{cycleRange.rangeLabel}</strong>{' '}
+              (20th to 20th · {cycleRange.totalDays} days). Click any date box below to mark{' '}
+              <strong className="text-emerald-700">Present</strong> or{' '}
+              <strong className="text-rose-700">Absent</strong>.
             </p>
           </div>
 
@@ -560,7 +565,7 @@ export function StaffAttendancePayslipSection() {
               htmlFor="staff-month-filter"
               className="text-xs font-bold text-slate-600"
             >
-              Month
+              Cycle Month
             </label>
             <input
               id="staff-month-filter"
@@ -582,6 +587,31 @@ export function StaffAttendancePayslipSection() {
               <span>Refresh</span>
             </button>
           </div>
+        </div>
+
+        {/* Staff Quick Workspace Bar: Attendance + Pay Slips + Services */}
+        <div className="mt-5 flex flex-wrap items-center gap-2">
+          <a
+            href="#staff-attendance-sheet"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-1.5 text-xs font-bold text-emerald-900 transition-colors hover:bg-emerald-600 hover:text-white whitespace-nowrap"
+          >
+            <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Attendance ({cycleRange.shortRangeLabel})</span>
+          </a>
+          <a
+            href="#staff-payslips"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/90 px-3.5 py-1.5 text-xs font-bold text-blue-900 transition-colors hover:bg-blue-600 hover:text-white whitespace-nowrap"
+          >
+            <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Pay Slips ({payslips.length})</span>
+          </a>
+          <a
+            href="#services"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50/90 px-3.5 py-1.5 text-xs font-bold text-violet-900 transition-colors hover:bg-violet-600 hover:text-white whitespace-nowrap"
+          >
+            <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Shop Services</span>
+          </a>
         </div>
 
         {error && (
@@ -1044,7 +1074,7 @@ export function StaffAttendancePayslipSection() {
                   onChange={(e) => {
                     const val = e.target.value;
                     setSelectedDate(val);
-                    if (val) setSelectedMonth(val.slice(0, 7));
+                    if (val) setSelectedMonth(getCycleMonthForDate(val));
                   }}
                   className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-900 focus:border-emerald-700 focus:outline-none"
                 />
@@ -1053,7 +1083,7 @@ export function StaffAttendancePayslipSection() {
                     type="button"
                     onClick={() => {
                       setSelectedDate(todayIst);
-                      setSelectedMonth(todayIst.slice(0, 7));
+                      setSelectedMonth(getCycleMonthForDate(todayIst));
                     }}
                     className="min-h-[36px] rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
                   >
@@ -1212,7 +1242,7 @@ export function StaffAttendancePayslipSection() {
           </div>
 
           {/* Right: Salary & Downloadable Pay Slips */}
-          <div className="glass-apple overflow-hidden rounded-3xl shadow-sm lg:col-span-6">
+          <div id="staff-payslips" className="glass-apple scroll-mt-24 overflow-hidden rounded-3xl shadow-sm lg:col-span-6">
             <div
               className="h-1.5 w-full bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500"
               aria-hidden="true"
@@ -1328,8 +1358,8 @@ export function StaffAttendancePayslipSection() {
           </div>
         </div>
 
-        {/* Row 2: Full-Width Box-by-Box Monthly Attendance Sheet (1..31 Clickable Boxes) */}
-        <div className="glass-apple mt-8 overflow-hidden rounded-3xl shadow-sm">
+        {/* Row 2: Full-Width Box-by-Box Monthly Attendance Sheet (20th Prev Month to 20th Current Month) */}
+        <div id="staff-attendance-sheet" className="glass-apple mt-8 scroll-mt-24 overflow-hidden rounded-3xl shadow-sm">
           <div
             className="h-1.5 w-full bg-gradient-to-r from-blue-600 via-violet-600 via-pink-500 to-orange-500"
             aria-hidden="true"
@@ -1343,9 +1373,9 @@ export function StaffAttendancePayslipSection() {
                   Attendance Box Sheet · {formatMonthLabel(selectedMonth)}
                 </h3>
                 <p className="text-xs text-slate-600">
-                  Click <strong>P</strong> (Green = Present), <strong>A</strong> (Red =
-                  Absent), or <strong>H</strong> (Half Day) inside any day box, or click a
-                  day box header to toggle directly.
+                  Cycle: <strong className="text-blue-800">{cycleRange.rangeLabel}</strong>{' '}
+                  (20th to 20th). Click <strong>P</strong> (Green = Present),{' '}
+                  <strong>A</strong> (Red = Absent), or <strong>H</strong> (Half Day) inside any day box.
                 </p>
               </div>
             </div>
@@ -1439,7 +1469,7 @@ export function StaffAttendancePayslipSection() {
                     className="flex w-full items-center justify-between gap-1 text-left disabled:cursor-default"
                   >
                     <span className="font-mono text-xs font-bold tabular-nums">
-                      {String(day.dayNum).padStart(2, '0')} · {day.weekdayLabel}
+                      {day.dayNum} {day.monthShort} · {day.weekdayLabel}
                     </span>
                     {isAdminLocked ? (
                       <Lock className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />

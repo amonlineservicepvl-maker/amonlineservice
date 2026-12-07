@@ -434,7 +434,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["Applied", "Under Verification", "Approved / Active", "Renewal Due", "Rejected / Hold"]
+          "enum": ["Pending", "Success", "Applied", "Under Verification", "Approved / Active", "Renewal Due", "Rejected / Hold"]
         },
         "notes": {
           "type": "string",

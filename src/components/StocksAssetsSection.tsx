@@ -50,7 +50,7 @@ function formatTimestamp(): string {
 }
 
 export function StocksAssetsSection() {
-  const { isFirebaseShopOwner, shopBearerToken } = useShopAuth();
+  const { isAdmin, isFirebaseShopOwner, shopBearerToken } = useShopAuth();
   const [items, setItems] = useState<ShopInventoryItem[]>([]);
   const [filter, setFilter] = useState<InventoryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -396,6 +396,8 @@ export function StocksAssetsSection() {
       );
     });
   }, [items, filter, searchQuery]);
+
+  if (!isAdmin) return null;
 
   return (
     <section
