@@ -28,6 +28,11 @@ import {
   subscribeToOwnCustomerProfile,
   type CustomerProfile,
 } from '../utils/customerAccounts';
+import {
+  formatIndianE164,
+  getIndianMobileValidationError,
+  normalizeIndianPhone,
+} from '../utils/indianPhone';
 
 export type LoginTab = 'login' | 'signup' | 'staff' | 'shop';
 export type ShopRole = 'admin' | 'staff';
@@ -85,58 +90,216 @@ function loadSavedMobileSession(): MobileCustomerSession | null {
   }
 }
 
-function isPhoneSetupRequiredCode(code: string): boolean {
-  return (
-    code.includes('operation-not-allowed') ||
-    code.includes('configuration-not-found') ||
-    code.includes('billing-not-enabled') ||
-    code.includes('quota-exceeded') ||
-    code.includes('unauthorized-domain')
-  );
+export type PhoneOtpErrorKind =
+  | 'invalid_phone'
+  | 'billing'
+  | 'quota'
+  | 'region'
+  | 'disabled'
+  | 'domain'
+  | 'recaptcha'
+  | 'network'
+  | 'invalid_code'
+  | 'expired'
+  | 'other'
+  | null;
+
+interface PhoneAuthDiagnosis {
+  message: string;
+  kind: Exclude<PhoneOtpErrorKind, null>;
+  needsSetup: boolean;
+  unauthorizedHost: string | null;
 }
 
-function mapPhoneAuthError(error: unknown): string {
+function diagnosePhoneAuthError(error: unknown): PhoneAuthDiagnosis {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: string }).code)
+      ? String((error as { code?: string }).code).toLowerCase()
       : '';
-  const message =
+  const rawMessage =
     typeof error === 'object' && error !== null && 'message' in error
-      ? String((error as { message?: string }).message)
+      ? String((error as { message?: string }).message).toLowerCase()
       : '';
+  const host =
+    typeof window !== 'undefined' && window.location.hostname
+      ? window.location.hostname
+      : 'this domain';
 
-  if (code.includes('operation-not-allowed') && message.toLowerCase().includes('region')) {
-    return 'Phone Auth is enabled, but SMS for India (+91) is not allowed yet in Firebase Console -> Authentication -> Settings -> SMS region policy. Use Quick Mobile Login below right now.';
+  if (
+    code.includes('invalid-phone-number') ||
+    code.includes('missing-phone-number') ||
+    rawMessage.includes('invalid_phone_number')
+  ) {
+    return {
+      kind: 'invalid_phone',
+      needsSetup: false,
+      unauthorizedHost: null,
+      message:
+        'Invalid mobile number. Please enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9 (+91 is added automatically).',
+    };
   }
+
+  if (code.includes('billing-not-enabled') || rawMessage.includes('billing_not_enabled')) {
+    return {
+      kind: 'billing',
+      needsSetup: true,
+      unauthorizedHost: null,
+      message:
+        'Firebase billing restriction: Sending live SMS OTP to +91 numbers requires upgrading this Firebase project to the Blaze (Pay-as-you-go) plan. Firebase Test Phone Numbers still work without billing, or use Quick Mobile Access below.',
+    };
+  }
+
+  if (code.includes('quota-exceeded') || rawMessage.includes('quota_exceeded')) {
+    return {
+      kind: 'quota',
+      needsSetup: true,
+      unauthorizedHost: null,
+      message:
+        'Firebase SMS quota exceeded: This project has reached its daily or monthly SMS limit. Wait for the quota to reset, review Authentication -> Usage in Firebase Console, or use Quick Mobile Access below.',
+    };
+  }
+
+  if (code.includes('too-many-requests') || rawMessage.includes('too_many_attempts')) {
+    return {
+      kind: 'quota',
+      needsSetup: false,
+      unauthorizedHost: null,
+      message:
+        'Too many OTP requests or verification attempts from this device/number. Please wait a few minutes before requesting another OTP, or use Quick Mobile Access below.',
+    };
+  }
+
+  if (
+    (code.includes('operation-not-allowed') &&
+      (rawMessage.includes('region') ||
+        rawMessage.includes('allowlist') ||
+        rawMessage.includes('country'))) ||
+    rawMessage.includes('sms_region')
+  ) {
+    return {
+      kind: 'region',
+      needsSetup: true,
+      unauthorizedHost: null,
+      message:
+        'Phone Auth is enabled, but SMS delivery for India (+91) is blocked by your SMS Region Policy in Firebase Console -> Authentication -> Settings -> SMS region policy. Allow India (+91) or use Quick Mobile Access below.',
+    };
+  }
+
   if (code.includes('operation-not-allowed') || code.includes('configuration-not-found')) {
-    return "Phone OTP is not enabled yet in Firebase Console for this project. Use Quick Mobile Login below right now, or enable Phone under Authentication -> Sign-in method in Firebase Console.";
+    return {
+      kind: 'disabled',
+      needsSetup: true,
+      unauthorizedHost: null,
+      message:
+        'Phone OTP Sign-In is not enabled in Firebase Console -> Authentication -> Sign-in method. Enable Phone and click Save, or use Quick Mobile Access below.',
+    };
   }
-  if (code.includes('billing-not-enabled') || code.includes('quota-exceeded')) {
-    return 'Live SMS OTP billing/quota is not active on this Firebase project. Use Quick Mobile Login below right now, or add Test Phone Numbers in Firebase Console.';
+
+  if (code.includes('unauthorized-domain') || rawMessage.includes('unauthorized_domain')) {
+    return {
+      kind: 'domain',
+      needsSetup: true,
+      unauthorizedHost: host,
+      message: `Domain "${host}" is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains. Add this domain to allow reCAPTCHA and SMS OTP.`,
+    };
   }
-  if (code.includes('unauthorized-domain')) {
-    const host =
-      typeof window !== 'undefined' && window.location.hostname
-        ? window.location.hostname
-        : 'this domain';
-    return `Domain "${host}" is not listed under Firebase Console -> Authentication -> Settings -> Authorized domains. You can use Quick Mobile Login below right now.`;
+
+  if (
+    code.includes('invalid-app-credential') ||
+    code.includes('missing-app-credential') ||
+    code.includes('app-not-authorized') ||
+    code.includes('rejected-credential')
+  ) {
+    return {
+      kind: 'recaptcha',
+      needsSetup: true,
+      unauthorizedHost: host,
+      message:
+        'Firebase app/reCAPTCHA credential check failed for this domain. Refresh the page, ensure this domain is listed under Firebase Authorized domains, and retry.',
+    };
   }
-  if (code.includes('invalid-phone-number')) {
-    return 'Please enter a valid 10-digit Indian mobile number.';
+
+  if (
+    code.includes('captcha-check-failed') ||
+    code.includes('missing-recaptcha-token') ||
+    code.includes('invalid-recaptcha-token') ||
+    code.includes('missing-client-identifier') ||
+    rawMessage.includes('recaptcha') ||
+    rawMessage.includes('captcha')
+  ) {
+    return {
+      kind: 'recaptcha',
+      needsSetup: false,
+      unauthorizedHost: null,
+      message:
+        'reCAPTCHA security verification failed. Disable any ad/script blocker if active, refresh the page, and tap Send OTP again.',
+    };
   }
-  if (code.includes('too-many-requests')) {
-    return 'Too many OTP requests right now. Please wait a few minutes or use Quick Mobile Login below.';
+
+  if (
+    code.includes('network-request-failed') ||
+    rawMessage.includes('network') ||
+    rawMessage.includes('failed to fetch')
+  ) {
+    return {
+      kind: 'network',
+      needsSetup: false,
+      unauthorizedHost: null,
+      message:
+        'Network error while contacting Firebase OTP service. Please check your internet connection and try again.',
+    };
   }
-  if (code.includes('invalid-verification-code')) {
-    return 'Incorrect 6-digit OTP. Please check your SMS and try again.';
+
+  if (
+    code.includes('invalid-verification-code') ||
+    code.includes('missing-verification-code')
+  ) {
+    return {
+      kind: 'invalid_code',
+      needsSetup: false,
+      unauthorizedHost: null,
+      message:
+        'Incorrect 6-digit OTP. Please check the SMS code sent to your phone and try again.',
+    };
   }
+
   if (code.includes('code-expired') || code.includes('session-expired')) {
-    return 'That OTP has expired. Please tap Resend OTP to get a new code.';
+    return {
+      kind: 'expired',
+      needsSetup: false,
+      unauthorizedHost: null,
+      message: 'That OTP has expired. Please tap Resend OTP to get a fresh 6-digit code.',
+    };
   }
-  if (code.includes('captcha-check-failed')) {
-    return 'Security check could not verify. Please refresh or use Quick Mobile Login below.';
+
+  if (code.includes('user-disabled')) {
+    return {
+      kind: 'other',
+      needsSetup: false,
+      unauthorizedHost: null,
+      message:
+        'This mobile account has been disabled in Firebase Authentication. Please contact AM Designs support.',
+    };
   }
-  return 'Could not send or verify OTP right now. Please try again or use Quick Mobile Login below.';
+
+  if (code.includes('internal-error')) {
+    return {
+      kind: 'recaptcha',
+      needsSetup: false,
+      unauthorizedHost: null,
+      message:
+        'Firebase reCAPTCHA or OTP service encountered a temporary internal error. Please wait a moment and try Send OTP again.',
+    };
+  }
+
+  return {
+    kind: 'other',
+    needsSetup: false,
+    unauthorizedHost: null,
+    message: code
+      ? `Could not complete SMS OTP (${code}). Please try again or use Quick Mobile Access below.`
+      : 'Could not send or verify OTP right now. Please try again or use Quick Mobile Access below.',
+  };
 }
 
 function mapGoogleAuthError(error: unknown): {
@@ -240,6 +403,7 @@ interface ShopAuthContextValue {
   verifyingOtp: boolean;
   otpPhonePending: string | null;
   phoneOtpNeedsSetup: boolean;
+  phoneOtpErrorKind: PhoneOtpErrorKind;
   googleSignInNeedsNewTab: boolean;
   unauthorizedDomainHost: string | null;
   authError: string | null;
@@ -356,6 +520,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
   const [otpConfirmation, setOtpConfirmation] = useState<ConfirmationResult | null>(null);
   const [otpPhonePending, setOtpPhonePending] = useState<string | null>(null);
   const [phoneOtpNeedsSetup, setPhoneOtpNeedsSetup] = useState(false);
+  const [phoneOtpErrorKind, setPhoneOtpErrorKind] = useState<PhoneOtpErrorKind>(null);
   const [googleSignInNeedsNewTab, setGoogleSignInNeedsNewTab] = useState(false);
   const [unauthorizedDomainHost, setUnauthorizedDomainHost] = useState<string | null>(null);
   const [shopBearerToken, setShopBearerToken] = useState<string | null>(null);
@@ -522,6 +687,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
   const openLoginModal = (tab: LoginTab = 'login') => {
     setAuthError(null);
     setPhoneOtpNeedsSetup(false);
+    setPhoneOtpErrorKind(null);
     setGoogleSignInNeedsNewTab(false);
     setUnauthorizedDomainHost(null);
     setLoginModalTab(tab);
@@ -532,6 +698,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     setLoginModalOpen(false);
     setAuthError(null);
     setPhoneOtpNeedsSetup(false);
+    setPhoneOtpErrorKind(null);
     setGoogleSignInNeedsNewTab(false);
     setUnauthorizedDomainHost(null);
   };
@@ -539,44 +706,48 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
   const resetCustomerOtpFlow = () => {
     setOtpConfirmation(null);
     setOtpPhonePending(null);
+    setPhoneOtpNeedsSetup(false);
+    setPhoneOtpErrorKind(null);
+    setUnauthorizedDomainHost(null);
     setAuthError(null);
   };
 
   const sendCustomerPhoneOtp = async (
-    phone10Digits: string,
+    phoneInputValue: string,
     verifier: RecaptchaVerifier
   ): Promise<boolean> => {
-    const cleanPhone = phone10Digits.replace(/\D/g, '').slice(-10);
-    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
-      setAuthError('Please enter a valid 10-digit Indian mobile number.');
+    const validationError = getIndianMobileValidationError(phoneInputValue);
+    const e164Phone = formatIndianE164(phoneInputValue);
+    if (validationError || !e164Phone) {
+      setPhoneOtpErrorKind('invalid_phone');
+      setPhoneOtpNeedsSetup(false);
+      setAuthError(
+        validationError ||
+          'Please enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.'
+      );
       return false;
     }
 
+    const cleanPhone = normalizeIndianPhone(phoneInputValue);
     setSendingOtp(true);
     setAuthError(null);
     setPhoneOtpNeedsSetup(false);
+    setPhoneOtpErrorKind(null);
+    setUnauthorizedDomainHost(null);
     try {
       await verifier.render();
-      const confirmation = await signInWithPhoneNumber(
-        auth,
-        `+91${cleanPhone}`,
-        verifier
-      );
+      const confirmation = await signInWithPhoneNumber(auth, e164Phone, verifier);
       setOtpConfirmation(confirmation);
       setOtpPhonePending(cleanPhone);
       return true;
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: string }).code)
-          : '';
-      if (isPhoneSetupRequiredCode(code)) {
-        setPhoneOtpNeedsSetup(true);
+      const diag = diagnosePhoneAuthError(error);
+      setPhoneOtpErrorKind(diag.kind);
+      setPhoneOtpNeedsSetup(diag.needsSetup);
+      if (diag.unauthorizedHost) {
+        setUnauthorizedDomainHost(diag.unauthorizedHost);
       }
-      if (code.includes('unauthorized-domain') && typeof window !== 'undefined') {
-        setUnauthorizedDomainHost(window.location.hostname || null);
-      }
-      setAuthError(mapPhoneAuthError(error));
+      setAuthError(diag.message);
       return false;
     } finally {
       setSendingOtp(false);
@@ -586,20 +757,25 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
   const verifyCustomerPhoneOtp = async (otpCode: string): Promise<boolean> => {
     const cleanOtp = otpCode.replace(/\D/g, '');
     if (cleanOtp.length !== 6) {
+      setPhoneOtpErrorKind('invalid_code');
       setAuthError('Please enter the 6-digit OTP sent to your mobile.');
       return false;
     }
     if (!otpConfirmation) {
+      setPhoneOtpErrorKind('expired');
       setAuthError('OTP session expired. Please request a new OTP.');
       return false;
     }
 
     setVerifyingOtp(true);
     setAuthError(null);
+    setPhoneOtpErrorKind(null);
     try {
       const credential = await otpConfirmation.confirm(cleanOtp);
       setOtpConfirmation(null);
       setOtpPhonePending(null);
+      setPhoneOtpNeedsSetup(false);
+      setPhoneOtpErrorKind(null);
       setLoginModalOpen(false);
       setLoginWelcome({
         visible: true,
@@ -614,7 +790,9 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       }, 150);
       return true;
     } catch (error) {
-      setAuthError(mapPhoneAuthError(error));
+      const diag = diagnosePhoneAuthError(error);
+      setPhoneOtpErrorKind(diag.kind);
+      setAuthError(diag.message);
       return false;
     } finally {
       setVerifyingOtp(false);
@@ -1623,6 +1801,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       verifyingOtp,
       otpPhonePending,
       phoneOtpNeedsSetup,
+      phoneOtpErrorKind,
       googleSignInNeedsNewTab,
       unauthorizedDomainHost,
       authError,
@@ -1634,6 +1813,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       clearAuthError: () => {
         setAuthError(null);
         setPhoneOtpNeedsSetup(false);
+        setPhoneOtpErrorKind(null);
         setGoogleSignInNeedsNewTab(false);
         setUnauthorizedDomainHost(null);
       },
@@ -1692,6 +1872,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       verifyingOtp,
       otpPhonePending,
       phoneOtpNeedsSetup,
+      phoneOtpErrorKind,
       googleSignInNeedsNewTab,
       unauthorizedDomainHost,
       authError,

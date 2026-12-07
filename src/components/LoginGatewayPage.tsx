@@ -29,13 +29,12 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { useShopAuth, type LoginTab } from '../context/ShopAuthContext';
 import { BUSINESS_INFO } from '../data/businessData';
 import { auth, SHOP_OWNER_EMAIL } from '../firebase';
-
-function normalizeIndianPhone(input: string): string {
-  const digits = input.replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
-  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
-  return digits;
-}
+import {
+  formatIndianDisplay,
+  getIndianMobileValidationError,
+  isValidIndianMobile,
+  normalizeIndianPhone,
+} from '../utils/indianPhone';
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
@@ -144,6 +143,7 @@ export function PortalLoginCard() {
     verifyingOtp,
     otpPhonePending,
     phoneOtpNeedsSetup,
+    phoneOtpErrorKind,
     googleSignInNeedsNewTab,
     unauthorizedDomainHost,
     authError,
@@ -186,6 +186,7 @@ export function PortalLoginCard() {
   const [phoneInput, setPhoneInput] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpResentNotice, setOtpResentNotice] = useState(false);
 
   // Customer Sign Up states (First Name, Last Name, Mobile, Email, Password — NO village)
   const [signupFirstName, setSignupFirstName] = useState('');
@@ -295,22 +296,31 @@ export function PortalLoginCard() {
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
 
+  const cleanupRecaptcha = () => {
+    if (recaptchaVerifierRef.current) {
+      try {
+        recaptchaVerifierRef.current.clear();
+      } catch {
+        // Ignore cleanup errors
+      }
+      recaptchaVerifierRef.current = null;
+    }
+    if (recaptchaContainerRef.current) {
+      recaptchaContainerRef.current.replaceChildren();
+    }
+  };
+
   useEffect(() => {
     return () => {
-      if (recaptchaVerifierRef.current) {
-        try {
-          recaptchaVerifierRef.current.clear();
-        } catch {
-          // Ignore cleanup errors
-        }
-        recaptchaVerifierRef.current = null;
-      }
+      cleanupRecaptcha();
     };
   }, []);
 
   const switchPortal = (next: LoginTab) => {
+    cleanupRecaptcha();
     setActivePortal(next);
     setLocalError(null);
+    setOtpResentNotice(false);
     setCustomerResetStep('none');
     setAdminResetStep('none');
     clearAuthError();
@@ -323,18 +333,28 @@ export function PortalLoginCard() {
     const container = recaptchaContainerRef.current;
     if (!container) return null;
 
-    if (recaptchaVerifierRef.current) {
-      try {
-        recaptchaVerifierRef.current.clear();
-      } catch {
-        // Ignore clear error
-      }
-      recaptchaVerifierRef.current = null;
-    }
+    cleanupRecaptcha();
 
-    container.innerHTML = '';
-    const verifier = new RecaptchaVerifier(auth, container, {
+    const mountNode = document.createElement('div');
+    container.replaceChildren(mountNode);
+
+    const verifier = new RecaptchaVerifier(auth, mountNode, {
       size: 'invisible',
+      callback: () => {
+        // Invisible reCAPTCHA solved
+      },
+      'expired-callback': () => {
+        cleanupRecaptcha();
+        setLocalError(
+          'Security verification (reCAPTCHA) expired. Please tap Send OTP or Resend OTP again.'
+        );
+      },
+      'error-callback': () => {
+        cleanupRecaptcha();
+        setLocalError(
+          'Network or domain error loading reCAPTCHA verification. Please check your connection and try again.'
+        );
+      },
     });
     recaptchaVerifierRef.current = verifier;
     return verifier;
@@ -582,43 +602,49 @@ export function PortalLoginCard() {
 
   const handleSendOtp = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const cleanPhone = normalizeIndianPhone(phoneInput);
-    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
-      setLocalError('Please enter a valid 10-digit Indian mobile number.');
+    const validationError = getIndianMobileValidationError(phoneInput);
+    if (validationError) {
+      setLocalError(validationError);
       return;
     }
 
+    const cleanPhone = normalizeIndianPhone(phoneInput);
     setLocalError(null);
+    setOtpResentNotice(false);
     clearAuthError();
     const verifier = getOrCreateRecaptcha();
     if (!verifier) {
-      setLocalError('Unable to initialize OTP verification. Please try again.');
+      setLocalError('Unable to initialize reCAPTCHA verification. Please try again.');
       return;
     }
 
     const ok = await sendCustomerPhoneOtp(cleanPhone, verifier);
     if (ok) {
+      setPhoneInput(cleanPhone);
       setOtpInput('');
       setResendCooldown(30);
-    } else if (recaptchaVerifierRef.current) {
-      try {
-        recaptchaVerifierRef.current.clear();
-      } catch {
-        // Ignore cleanup errors
-      }
-      recaptchaVerifierRef.current = null;
+    } else {
+      cleanupRecaptcha();
     }
   };
 
   const handleResendOtp = async () => {
     if (!otpPhonePending || resendCooldown > 0 || sendingOtp) return;
     setLocalError(null);
+    setOtpResentNotice(false);
     clearAuthError();
     const verifier = getOrCreateRecaptcha();
-    if (!verifier) return;
+    if (!verifier) {
+      setLocalError('Unable to initialize reCAPTCHA verification. Please try again.');
+      return;
+    }
     const ok = await sendCustomerPhoneOtp(otpPhonePending, verifier);
     if (ok) {
+      setOtpInput('');
       setResendCooldown(30);
+      setOtpResentNotice(true);
+    } else {
+      cleanupRecaptcha();
     }
   };
 
@@ -630,6 +656,7 @@ export function PortalLoginCard() {
       return;
     }
     setLocalError(null);
+    setOtpResentNotice(false);
     await verifyCustomerPhoneOtp(cleanOtp);
   };
 
@@ -973,24 +1000,66 @@ export function PortalLoginCard() {
                 </div>
 
                 {phoneOtpNeedsSetup && (
-                  <div className="rounded-lg border border-amber-200 bg-white p-2.5 text-[11px] leading-relaxed text-slate-700">
+                  <div className="rounded-lg border border-amber-200 bg-white p-2.5 text-[11px] leading-relaxed text-slate-700 space-y-1">
                     <p className="font-semibold text-slate-900">
-                      Admin: Enable India SMS OTP in Firebase
+                      {phoneOtpErrorKind === 'billing'
+                        ? 'Admin Action Required: Firebase Blaze Billing for +91 SMS'
+                        : phoneOtpErrorKind === 'quota'
+                          ? 'Admin: Check Firebase SMS Quota'
+                          : phoneOtpErrorKind === 'region'
+                            ? 'Admin: Allow India (+91) in SMS Region Policy'
+                            : phoneOtpErrorKind === 'domain'
+                              ? 'Admin: Authorize Domain for Firebase Phone OTP'
+                              : 'Admin: Configure Firebase Phone SMS OTP'}
                     </p>
-                    <p className="mt-1">
-                      Open{' '}
-                      <a
-                        href={firebaseProvidersUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-0.5 font-semibold text-blue-700 underline"
-                      >
-                        <span>Firebase Authentication</span>
-                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                      </a>{' '}
-                      and allow <strong>India (+91)</strong> under{' '}
-                      <strong>Settings → SMS region policy</strong>.
-                    </p>
+                    {phoneOtpErrorKind === 'billing' ? (
+                      <p>
+                        Firebase requires the <strong>Blaze (Pay-as-you-go)</strong> billing plan
+                        on project <code className="font-mono">{firebaseConfig.projectId}</code>{' '}
+                        to send live SMS OTPs to Indian (+91) numbers. For free testing, add a
+                        test number under{' '}
+                        <a
+                          href={firebaseProvidersUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 font-semibold text-blue-700 underline"
+                        >
+                          <span>Authentication → Phone</span>
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>
+                        .
+                      </p>
+                    ) : phoneOtpErrorKind === 'quota' ? (
+                      <p>
+                        SMS sending quota was reached. Review daily limits under{' '}
+                        <a
+                          href={firebaseProvidersUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 font-semibold text-blue-700 underline"
+                        >
+                          <span>Firebase Authentication</span>
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>{' '}
+                        → <strong>Usage</strong>.
+                      </p>
+                    ) : (
+                      <p>
+                        Open{' '}
+                        <a
+                          href={firebaseProvidersUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 font-semibold text-blue-700 underline"
+                        >
+                          <span>Firebase Authentication</span>
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>{' '}
+                        and ensure <strong>Phone</strong> is enabled and{' '}
+                        <strong>India (+91)</strong> is allowed under{' '}
+                        <strong>Settings → SMS region policy</strong>.
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -1359,7 +1428,9 @@ export function PortalLoginCard() {
                         <button
                           type="button"
                           onClick={() => {
+                            cleanupRecaptcha();
                             setLoginMethod('password');
+                            setOtpResentNotice(false);
                             setLocalError(null);
                             clearAuthError();
                           }}
@@ -1375,6 +1446,7 @@ export function PortalLoginCard() {
                           type="button"
                           onClick={() => {
                             setLoginMethod('otp');
+                            setOtpResentNotice(false);
                             setLocalError(null);
                             clearAuthError();
                           }}
@@ -1512,12 +1584,19 @@ export function PortalLoginCard() {
                                 id="gw-otp-phone"
                                 type="tel"
                                 inputMode="tel"
+                                autoComplete="tel-national"
+                                maxLength={18}
                                 value={phoneInput}
                                 onChange={(e) => setPhoneInput(e.target.value)}
                                 placeholder="9876543210"
                                 className="block min-h-[44px] w-full rounded-r-lg border border-slate-300 bg-white px-3.5 py-2 text-sm tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
                               />
                             </div>
+                            {isValidIndianMobile(phoneInput) && (
+                              <p className="mt-1 text-[11px] font-medium text-emerald-700 tabular-nums">
+                                Verification SMS target: {formatIndianDisplay(phoneInput)}
+                              </p>
+                            )}
                           </div>
 
                           <button
@@ -1543,12 +1622,15 @@ export function PortalLoginCard() {
                                 className="h-3.5 w-3.5 text-blue-700"
                                 aria-hidden="true"
                               />
-                              OTP sent to +91 {otpPhonePending}
+                              OTP sent to {formatIndianDisplay(otpPhonePending)}
                             </span>
                             <button
                               type="button"
                               onClick={() => {
+                                cleanupRecaptcha();
                                 setOtpInput('');
+                                setResendCooldown(0);
+                                setOtpResentNotice(false);
                                 setLocalError(null);
                                 resetCustomerOtpFlow();
                               }}
@@ -1557,6 +1639,18 @@ export function PortalLoginCard() {
                               Change
                             </button>
                           </div>
+
+                          {otpResentNotice && (
+                            <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-900">
+                              <CheckCircle2
+                                className="h-3.5 w-3.5 shrink-0 text-emerald-700"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                New 6-digit OTP requested for {formatIndianDisplay(otpPhonePending)}.
+                              </span>
+                            </div>
+                          )}
 
                           <div>
                             <label
@@ -1569,9 +1663,10 @@ export function PortalLoginCard() {
                               id="gw-otp-code"
                               type="text"
                               inputMode="numeric"
+                              autoComplete="one-time-code"
                               maxLength={6}
                               value={otpInput}
-                              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                               placeholder="6-digit OTP"
                               className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-center font-mono text-base font-bold tracking-[0.35em] tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
                             />
@@ -1579,7 +1674,7 @@ export function PortalLoginCard() {
 
                           <button
                             type="submit"
-                            disabled={verifyingOtp}
+                            disabled={verifyingOtp || otpInput.length !== 6}
                             className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 whitespace-nowrap"
                           >
                             <span>
@@ -1591,7 +1686,10 @@ export function PortalLoginCard() {
                             <button
                               type="button"
                               onClick={() => {
+                                cleanupRecaptcha();
                                 setOtpInput('');
+                                setResendCooldown(0);
+                                setOtpResentNotice(false);
                                 setLocalError(null);
                                 resetCustomerOtpFlow();
                                 setLoginMethod('password');
@@ -1604,13 +1702,18 @@ export function PortalLoginCard() {
                               type="button"
                               disabled={resendCooldown > 0 || sendingOtp}
                               onClick={() => void handleResendOtp()}
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline disabled:text-slate-400"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline disabled:text-slate-400 disabled:no-underline"
                             >
-                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                              <RotateCcw
+                                className={`h-3 w-3 ${sendingOtp ? 'animate-spin' : ''}`}
+                                aria-hidden="true"
+                              />
                               <span>
-                                {resendCooldown > 0
-                                  ? `Resend in ${resendCooldown}s`
-                                  : 'Resend OTP'}
+                                {sendingOtp
+                                  ? 'Resending OTP...'
+                                  : resendCooldown > 0
+                                    ? `Resend in ${resendCooldown}s`
+                                    : 'Resend OTP'}
                               </span>
                             </button>
                           </div>
@@ -1637,7 +1740,7 @@ export function PortalLoginCard() {
                         </form>
                       )}
 
-                      <div ref={recaptchaContainerRef} className="min-h-0" aria-hidden="true" />
+                      <div ref={recaptchaContainerRef} className="min-h-0" />
 
                       <div className="relative flex items-center py-0.5">
                         <div className="flex-grow border-t border-slate-200" />

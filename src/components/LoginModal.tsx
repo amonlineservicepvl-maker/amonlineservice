@@ -28,13 +28,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
 import { auth, SHOP_OWNER_EMAIL } from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
-
-function normalizeIndianPhone(input: string): string {
-  const digits = input.replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
-  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
-  return digits;
-}
+import {
+  formatIndianDisplay,
+  getIndianMobileValidationError,
+  isValidIndianMobile,
+  normalizeIndianPhone,
+} from '../utils/indianPhone';
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
@@ -75,6 +74,7 @@ export function LoginModal() {
     verifyingOtp,
     otpPhonePending,
     phoneOtpNeedsSetup,
+    phoneOtpErrorKind,
     googleSignInNeedsNewTab,
     unauthorizedDomainHost,
     authError,
@@ -169,24 +169,34 @@ export function LoginModal() {
 
   const [localError, setLocalError] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpResentNotice, setOtpResentNotice] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [copiedCurrentHost, setCopiedCurrentHost] = useState(false);
 
   const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
   const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
 
+  const cleanupRecaptcha = () => {
+    if (recaptchaVerifierRef.current) {
+      try {
+        recaptchaVerifierRef.current.clear();
+      } catch {
+        // Ignore cleanup errors
+      }
+      recaptchaVerifierRef.current = null;
+    }
+    if (recaptchaContainerRef.current) {
+      recaptchaContainerRef.current.replaceChildren();
+    }
+  };
+
   useEffect(() => {
     if (!loginModalOpen) {
-      if (recaptchaVerifierRef.current) {
-        try {
-          recaptchaVerifierRef.current.clear();
-        } catch {
-          // Ignore cleanup errors
-        }
-        recaptchaVerifierRef.current = null;
-      }
+      cleanupRecaptcha();
       setLocalError(null);
       setOtpInput('');
+      setOtpResentNotice(false);
+      setResendCooldown(0);
       return;
     }
 
@@ -199,10 +209,10 @@ export function LoginModal() {
   }, [loginModalOpen, closeLoginModal]);
 
   useEffect(() => {
-    if (phoneOtpNeedsSetup) {
-      setMobileMode('password');
-    }
-  }, [phoneOtpNeedsSetup]);
+    return () => {
+      cleanupRecaptcha();
+    };
+  }, []);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -218,18 +228,28 @@ export function LoginModal() {
     const container = recaptchaContainerRef.current;
     if (!container) return null;
 
-    if (recaptchaVerifierRef.current) {
-      try {
-        recaptchaVerifierRef.current.clear();
-      } catch {
-        // Ignore clear error
-      }
-      recaptchaVerifierRef.current = null;
-    }
+    cleanupRecaptcha();
 
-    container.innerHTML = '';
-    const verifier = new RecaptchaVerifier(auth, container, {
+    const mountNode = document.createElement('div');
+    container.replaceChildren(mountNode);
+
+    const verifier = new RecaptchaVerifier(auth, mountNode, {
       size: 'invisible',
+      callback: () => {
+        // Invisible reCAPTCHA solved
+      },
+      'expired-callback': () => {
+        cleanupRecaptcha();
+        setLocalError(
+          'Security verification (reCAPTCHA) expired. Please tap Send OTP or Resend OTP again.'
+        );
+      },
+      'error-callback': () => {
+        cleanupRecaptcha();
+        setLocalError(
+          'Network or domain error loading reCAPTCHA verification. Please check your connection and try again.'
+        );
+      },
     });
     recaptchaVerifierRef.current = verifier;
     return verifier;
@@ -237,43 +257,49 @@ export function LoginModal() {
 
   const handleSendOtp = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const cleanPhone = normalizeIndianPhone(phoneInput);
-    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
-      setLocalError('Please enter a valid 10-digit Indian mobile number.');
+    const validationError = getIndianMobileValidationError(phoneInput);
+    if (validationError) {
+      setLocalError(validationError);
       return;
     }
 
+    const cleanPhone = normalizeIndianPhone(phoneInput);
     setLocalError(null);
+    setOtpResentNotice(false);
     clearAuthError();
     const verifier = getOrCreateRecaptcha();
     if (!verifier) {
-      setLocalError('Unable to initialize OTP verification. Please try again.');
+      setLocalError('Unable to initialize reCAPTCHA verification. Please try again.');
       return;
     }
 
     const ok = await sendCustomerPhoneOtp(cleanPhone, verifier);
     if (ok) {
+      setPhoneInput(cleanPhone);
       setOtpInput('');
       setResendCooldown(30);
-    } else if (recaptchaVerifierRef.current) {
-      try {
-        recaptchaVerifierRef.current.clear();
-      } catch {
-        // Ignore cleanup errors
-      }
-      recaptchaVerifierRef.current = null;
+    } else {
+      cleanupRecaptcha();
     }
   };
 
   const handleResendOtp = async () => {
     if (!otpPhonePending || resendCooldown > 0 || sendingOtp) return;
     setLocalError(null);
+    setOtpResentNotice(false);
     clearAuthError();
     const verifier = getOrCreateRecaptcha();
-    if (!verifier) return;
+    if (!verifier) {
+      setLocalError('Unable to initialize reCAPTCHA verification. Please try again.');
+      return;
+    }
     const ok = await sendCustomerPhoneOtp(otpPhonePending, verifier);
     if (ok) {
+      setOtpInput('');
       setResendCooldown(30);
+      setOtpResentNotice(true);
+    } else {
+      cleanupRecaptcha();
     }
   };
 
@@ -285,6 +311,7 @@ export function LoginModal() {
       return;
     }
     setLocalError(null);
+    setOtpResentNotice(false);
     await verifyCustomerPhoneOtp(cleanOtp);
   };
 
@@ -728,6 +755,8 @@ export function LoginModal() {
               role="tab"
               aria-selected={loginModalTab === 'signup'}
               onClick={() => {
+                cleanupRecaptcha();
+                setOtpResentNotice(false);
                 setLoginModalTab('signup');
                 setCustomerResetStep('none');
                 setAdminResetStep('none');
@@ -756,6 +785,8 @@ export function LoginModal() {
               role="tab"
               aria-selected={loginModalTab === 'staff'}
               onClick={() => {
+                cleanupRecaptcha();
+                setOtpResentNotice(false);
                 setLoginModalTab('staff');
                 setCustomerResetStep('none');
                 setAdminResetStep('none');
@@ -785,6 +816,8 @@ export function LoginModal() {
               role="tab"
               aria-selected={loginModalTab === 'shop'}
               onClick={() => {
+                cleanupRecaptcha();
+                setOtpResentNotice(false);
                 setLoginModalTab('shop');
                 setCustomerResetStep('none');
                 setAdminResetStep('none');
@@ -916,31 +949,59 @@ export function LoginModal() {
               </div>
 
               {phoneOtpNeedsSetup && (
-                <div className="rounded-md border border-amber-200/80 bg-white/80 p-2.5 text-[11px] leading-relaxed text-slate-700">
+                <div className="rounded-md border border-amber-200/80 bg-white/80 p-2.5 text-[11px] leading-relaxed text-slate-700 space-y-1">
                   <p className="font-semibold text-slate-900">
-                    Shop Owner: How to enable live SMS OTP
+                    {phoneOtpErrorKind === 'billing'
+                      ? 'Shop Owner: Firebase Blaze Billing Required for +91 SMS'
+                      : phoneOtpErrorKind === 'quota'
+                        ? 'Shop Owner: Firebase SMS Quota Limit'
+                        : phoneOtpErrorKind === 'region'
+                          ? 'Shop Owner: Enable India (+91) SMS Region Policy'
+                          : 'Shop Owner: How to enable live SMS OTP'}
                   </p>
-                  <p className="mt-1">
-                    1. Open{' '}
-                    <a
-                      href={firebaseProvidersUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-0.5 font-semibold text-blue-700 underline"
-                    >
-                      <span>Firebase Authentication Providers</span>
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    </a>{' '}
-                    and enable <strong>Phone</strong>.
-                  </p>
-                  {currentHost && (
-                    <p className="mt-0.5">
-                      2. Add{' '}
-                      <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-900">
-                        {currentHost}
-                      </code>{' '}
-                      under <strong>Authentication → Settings → Authorized domains</strong>.
+                  {phoneOtpErrorKind === 'billing' ? (
+                    <p>
+                      Firebase requires the <strong>Blaze (Pay-as-you-go)</strong> billing plan on
+                      project <code className="font-mono">{firebaseConfig.projectId}</code> to send
+                      real SMS OTPs to India (+91). You can test free using Firebase Test Phone
+                      Numbers under{' '}
+                      <a
+                        href={firebaseProvidersUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 font-semibold text-blue-700 underline"
+                      >
+                        <span>Authentication → Phone</span>
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                      .
                     </p>
+                  ) : (
+                    <>
+                      <p>
+                        1. Open{' '}
+                        <a
+                          href={firebaseProvidersUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 font-semibold text-blue-700 underline"
+                        >
+                          <span>Firebase Authentication Providers</span>
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>{' '}
+                        and enable <strong>Phone</strong> (plus <strong>India +91</strong> under{' '}
+                        <strong>Settings → SMS region policy</strong>).
+                      </p>
+                      {currentHost && (
+                        <p>
+                          2. Ensure{' '}
+                          <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-900">
+                            {currentHost}
+                          </code>{' '}
+                          is in <strong>Authentication → Settings → Authorized domains</strong>.
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -1465,8 +1526,11 @@ export function LoginModal() {
                       <button
                         type="button"
                         onClick={() => {
+                          cleanupRecaptcha();
                           setMobileMode('password');
+                          setOtpResentNotice(false);
                           setLocalError(null);
+                          clearAuthError();
                         }}
                         className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
                           mobileMode === 'password'
@@ -1481,6 +1545,7 @@ export function LoginModal() {
                         type="button"
                         onClick={() => {
                           setMobileMode('otp');
+                          setOtpResentNotice(false);
                           setLocalError(null);
                           clearAuthError();
                         }}
@@ -1515,8 +1580,11 @@ export function LoginModal() {
                         <button
                           type="button"
                           onClick={() => {
+                            cleanupRecaptcha();
                             resetCustomerOtpFlow();
                             setOtpInput('');
+                            setResendCooldown(0);
+                            setOtpResentNotice(false);
                             setLocalError(null);
                           }}
                           className="text-[11px] font-semibold text-blue-700 hover:underline"
@@ -1528,10 +1596,22 @@ export function LoginModal() {
                       <p className="mt-1 text-[11px] text-slate-600">
                         OTP sent to{' '}
                         <strong className="tabular-nums text-slate-900">
-                          +91 {otpPhonePending}
+                          {formatIndianDisplay(otpPhonePending)}
                         </strong>
                         .
                       </p>
+
+                      {otpResentNotice && (
+                        <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900">
+                          <CheckCircle2
+                            className="h-3.5 w-3.5 shrink-0 text-emerald-700"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            New 6-digit OTP requested for {formatIndianDisplay(otpPhonePending)}.
+                          </span>
+                        </div>
+                      )}
 
                       <div className="mt-3">
                         <label
@@ -1570,8 +1650,11 @@ export function LoginModal() {
                         <button
                           type="button"
                           onClick={() => {
+                            cleanupRecaptcha();
                             resetCustomerOtpFlow();
                             setOtpInput('');
+                            setResendCooldown(0);
+                            setOtpResentNotice(false);
                             setLocalError(null);
                             setMobileMode('password');
                           }}
@@ -1585,11 +1668,16 @@ export function LoginModal() {
                           onClick={() => void handleResendOtp()}
                           className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline disabled:text-slate-400 disabled:no-underline"
                         >
-                          <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                          <RotateCcw
+                            className={`h-3 w-3 ${sendingOtp ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
                           <span>
-                            {resendCooldown > 0
-                              ? `Resend OTP in ${resendCooldown}s`
-                              : 'Resend OTP'}
+                            {sendingOtp
+                              ? 'Resending OTP...'
+                              : resendCooldown > 0
+                                ? `Resend OTP in ${resendCooldown}s`
+                                : 'Resend OTP'}
                           </span>
                         </button>
                       </div>
@@ -1643,14 +1731,20 @@ export function LoginModal() {
                           <input
                             id="login-otp-phone"
                             type="tel"
-                            inputMode="numeric"
-                            maxLength={12}
+                            inputMode="tel"
+                            autoComplete="tel-national"
+                            maxLength={18}
                             value={phoneInput}
                             onChange={(e) => setPhoneInput(e.target.value)}
                             placeholder="9876543210"
                             className="block min-h-[42px] w-full bg-white px-3 py-2 text-sm tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none"
                           />
                         </div>
+                        {isValidIndianMobile(phoneInput) && (
+                          <p className="mt-1 text-[11px] font-medium text-emerald-700 tabular-nums">
+                            Verification SMS target: {formatIndianDisplay(phoneInput)}
+                          </p>
+                        )}
                       </div>
 
                       <button

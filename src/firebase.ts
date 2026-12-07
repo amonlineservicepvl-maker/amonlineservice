@@ -8,6 +8,13 @@ export const SHOP_OWNER_EMAIL = 'amonlineservicepvl@gmail.com';
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+if (typeof window !== 'undefined') {
+  try {
+    auth.useDeviceLanguage();
+  } catch {
+    auth.languageCode = 'en';
+  }
+}
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
